@@ -89,6 +89,7 @@ impl rusqlite::types::FromSql for Backend {
 
 pub struct Run {
     backend: Backend,
+    copilot_allow_all_tools_and_paths: bool,
     pub(crate) task: i64,
     repo: PathBuf,
     base: String,
@@ -264,6 +265,7 @@ impl Store {
                     input: r.get(8)?,
                     phase: r.get(9)?,
                     backend: r.get(10)?,
+                    copilot_allow_all_tools_and_paths: self.limits.copilot_allow_all_tools_and_paths,
                     cancelled: r.get(11)?,
                     elapsed: r.get::<_, i64>(12)? as u64,
                     usage: Usage::default(),

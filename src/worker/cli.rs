@@ -182,16 +182,10 @@ impl Run {
                 prompt
             }
             Backend::Copilot => {
-                // Non-interactive runs deny unapproved tools, so grant tools and
-                // paths for this run only. URLs stay denied; --no-ask-user keeps
-                // questions textual instead of pausing for a person.
-                cmd.args([
-                    "--output-format",
-                    "json",
-                    "--allow-all-tools",
-                    "--allow-all-paths",
-                    "--no-ask-user",
-                ]);
+                cmd.args(["--output-format", "json", "--no-ask-user"]);
+                if self.copilot_allow_all_tools_and_paths {
+                    cmd.args(["--allow-all-tools", "--allow-all-paths"]);
+                }
                 if !self.model.is_empty() {
                     cmd.arg("--model").arg(&self.model);
                 }
@@ -227,6 +221,7 @@ impl Run {
         };
         let receive = async {
             let mut started = false;
+            let mut copilot_session_verified = false;
             let mut completed = false;
             let mut responded = false;
             let mut response = String::new();
@@ -305,6 +300,7 @@ impl Run {
                         ensure!(!started && !completed, "unexpected second session");
                         self.check_cwd(&event["data"]["context"])?;
                         self.identify(tx, &event["data"]["sessionId"]).await?;
+                        copilot_session_verified = true;
                         started = true;
                     }
                     (Backend::Copilot, "session.resume") => {
@@ -314,11 +310,13 @@ impl Run {
                             "unexpected Copilot resume without a session"
                         );
                         self.check_cwd(&event["data"]["context"])?;
-                        let session = Value::String(self.session.clone());
-                        self.identify(tx, &session).await?;
+                        // Some CLI versions only echo the session ID on the result.
+                        copilot_session_verified = self.check_copilot_session(&event)?;
+                        self.record(tx, Progress::Watching).await?;
                         started = true;
                     }
                     (Backend::Copilot, "assistant.message") => {
+                        ensure!(started && !completed, "unexpected assistant message");
                         if event["data"]["phase"] == "final_answer"
                             && let Some(text) = event["data"]["content"].as_str()
                             && !text.is_empty()
@@ -332,9 +330,10 @@ impl Run {
                     }
                     (Backend::Copilot, "result") => {
                         ensure!(started && !completed, "unexpected result");
-                        if let Some(id) = event["sessionId"].as_str() {
-                            ensure!(id == self.session, "session ID changed");
-                        }
+                        ensure!(
+                            self.check_copilot_session(&event)? || copilot_session_verified,
+                            "missing resumed Copilot session ID"
+                        );
                         ensure!(
                             event["exitCode"] == 0,
                             "turn failed, check Copilot login and model"
@@ -444,6 +443,18 @@ impl Run {
             ensure!(response.len() <= MAX_BODY, "oversized final reply");
         }
         Progress::reply(&response)
+    }
+
+    fn check_copilot_session(&self, event: &Value) -> Result<bool> {
+        let mut verified = false;
+        for id in [event.get("sessionId"), event["data"].get("sessionId")]
+            .into_iter()
+            .flatten()
+        {
+            ensure!(id == &self.session, "session ID changed");
+            verified = true;
+        }
+        Ok(verified)
     }
 
     fn check_cwd(&self, init: &Value) -> Result<()> {

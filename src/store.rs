@@ -563,6 +563,7 @@ mod tests {
 
     fn test_limits() -> Limits {
         Limits {
+            copilot_allow_all_tools_and_paths: false,
             backend_limit: vec![],
             timeout: 3600,
             stall_after: 300,

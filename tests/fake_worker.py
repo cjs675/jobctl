@@ -62,12 +62,20 @@ elif backend in ("pi", "omp"):
             sys.exit(0)
 elif backend == "copilot":
     assert option("--output-format") == "json"
-    assert "--allow-all-tools" in args and "--allow-all-paths" in args
+    opted_in = prompt.endswith("Trusted daemon")
+    assert ("--allow-all-tools" in args) == opted_in
+    assert ("--allow-all-paths" in args) == opted_in
+    assert "--allow-all" not in args
     assert "--no-ask-user" in args and "--allow-all-urls" not in args
     resumed = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--resume=")), None)
     cwd = Path.cwd().parent if prompt.endswith("Wrong directory") else Path.cwd()
     if resumed:
-        emit(type="session.resume", data={"context": {"cwd": str(cwd)}})
+        data = {"context": {"cwd": str(cwd)}}
+        if prompt.endswith("Conflicting resume"):
+            data["sessionId"] = "other"
+        elif prompt.endswith("Verified resume"):
+            data["sessionId"] = session
+        emit(type="session.resume", data=data)
     else:
         emit(type="session.start", data={"sessionId": session, "context": {"cwd": str(cwd)}})
     emit(type="assistant.message", data={"phase": "final_answer", "content": "private intermediate"})
@@ -154,7 +162,8 @@ elif backend == "copilot":
     emit(type="assistant.message", data={"content": "", "toolRequests": [{"name": "bash"}]})
     emit(type="tool.execution_complete", data={"success": not failed})
     emit(type="assistant.message", data={"phase": "final_answer", "content": reply})
-    emit(type="result", sessionId=session, exitCode=int(failed), usage={"premiumRequests": 1})
+    result = {} if prompt.endswith(("Unverified resume", "Verified resume")) else {"sessionId": session}
+    emit(type="result", **result, exitCode=int(failed), usage={"premiumRequests": 1})
 else:
     emit(type="result", session_id=session, subtype="error" if failed else "success",
          is_error=failed, result=reply)

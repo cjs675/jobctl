@@ -634,6 +634,44 @@ fn cli_workers_resume_exact_sessions_across_restarts() {
 }
 
 #[test]
+fn copilot_broad_permissions_require_explicit_daemon_opt_in() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start_with(h, &["--copilot-allow-all-tools-and-paths"]);
+    let doctor = || run(h, &["doctor", "--repo", h.join("repo").to_str().unwrap()]);
+    assert_eq!(doctor()["copilot_allow_all_tools_and_paths"], true);
+    let id = launch(h, "copilot", "Trusted daemon");
+    wait_phase(h, &id, "submitted");
+    drop(server);
+    let _server = start(h);
+    assert_eq!(doctor()["copilot_allow_all_tools_and_paths"], false);
+    run(h, &["revise", &id, "Normal permissions"]);
+    wait_phase(h, &id, "submitted");
+}
+
+#[test]
+fn copilot_requires_a_confirmed_session_on_resume() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    for (message, phase) in [
+        ("Conflicting resume", "failed"),
+        ("Unverified resume", "failed"),
+        ("Verified resume", "submitted"),
+    ] {
+        let id = launch(h, "copilot", "Ask first");
+        wait_phase(h, &id, "blocked");
+        let session = run(h, &["inspect", &id])["session"].clone();
+        run(h, &["answer", &id, message]);
+        wait_phase(h, &id, phase);
+        assert_eq!(run(h, &["inspect", &id])["session"], session);
+        assert_eq!(run(h, &["history", &id])[4]["kind"], phase);
+    }
+}
+
+#[test]
 fn cli_workers_require_a_complete_successful_turn() {
     let dir = home();
     let h = dir.path();

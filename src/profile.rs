@@ -110,6 +110,7 @@ impl Store {
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
         Ok(
             json!({"workers":workers(Some(&self.limits)),"schema":schema,"timeout":self.limits.timeout,"stall_after":self.limits.stall_after,
+            "copilot_allow_all_tools_and_paths":self.limits.copilot_allow_all_tools_and_paths,
             "profiles":self.profile(&Profile::List)?,"recent":recent}),
         )
     }
@@ -214,6 +215,9 @@ pub async fn doctor(home: &Path, actor: &str, repo: &Path, machine: bool) -> Res
         Err(e) => json!({"error":e.to_string()}),
     };
     let mut actions = Vec::<String>::new();
+    if data["copilot_allow_all_tools_and_paths"] == true {
+        actions.push("This daemon grants Copilot all tools and paths. Restart without --copilot-allow-all-tools-and-paths to disable.".into());
+    }
     match data["database"]["status"].as_str() {
         Some("error")=>actions.push("Check home permissions and back up the entire home before investigating database damage.".into()),
         Some("upgrade_required")=>actions.push("Finish active work, stop the daemon and upgrade. The first start automatically snapshots the database to backups/ before migrating and blocks the migration if the backup fails.".into()),

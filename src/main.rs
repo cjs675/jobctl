@@ -140,6 +140,9 @@ struct Scope {
 
 #[derive(clap::Args, Clone)]
 struct Limits {
+    /// Grant every Copilot turn all tools and paths, including outside its worktree
+    #[arg(long)]
+    copilot_allow_all_tools_and_paths: bool,
     /// Maximum seconds per turn, including worktree preparation
     #[arg(long,env="JOBCTL_TIMEOUT",default_value_t=3600,value_parser=clap::value_parser!(u64).range(1..=604800))]
     timeout: u64,

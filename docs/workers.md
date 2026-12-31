@@ -26,7 +26,7 @@ Use the returned task ID. Replace `amp` with any backend below and adapt or drop
 | `omp` | [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md) in JSON mode | `--model provider/model` or a configured OMP role |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/run-cli-programmatically) in non-interactive JSON mode | `--model` followed by a Copilot model ID, or `auto` |
 
-Omit `--model` to use the CLI’s configured default. Each CLI manages its own credentials. jobctl never adds flags to skip permissions, except for Copilot: a non-interactive run cannot approve prompts, so jobctl passes `--allow-all-tools` and `--allow-all-paths` for that run only, while URL access stays denied. In other noninteractive sessions, commands requiring approval can fail. Inspect the worktree for uncommitted edits even after a successful reply.
+Omit `--model` to use the CLI’s configured default. Each CLI manages its own credentials. Commands requiring approval can fail in noninteractive sessions. Review [Copilot permissions](#copilot-permissions) before dispatching. Inspect the worktree for uncommitted edits even after a successful reply.
 
 For OpenCode, jobctl waits for an active session to become idle, then verifies the reply against the original prompt. If the experimental wait endpoint is unavailable, jobctl polls with delays from 150 ms to two seconds. Switching to polling never resends a prompt.
 
@@ -37,3 +37,11 @@ For Pi and Oh My Pi, install the corresponding CLI on the daemon’s PATH and co
 For GitHub Copilot, install [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) (`brew install copilot-cli`) on the daemon’s PATH and sign in with `copilot login` — an active Copilot plan is required, and organization policy must allow the CLI. Tested with Copilot CLI 1.0.129. jobctl pipes the prompt to Copilot’s non-interactive JSON mode, checks the reported worktree and session ID, and takes the reply from the final assistant message once the run reports success. Follow-up turns resume the saved session with `--resume`. Authentication can also come from the daemon’s environment (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, as Copilot CLI supports).
 
 A Git worktree separates edits but does not restrict tool access. Review the worker’s permissions before dispatching. [Pi can run commands with the daemon user’s permissions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md).
+
+## Copilot permissions
+
+**Released v0.4.0** passes `--allow-all-tools` and `--allow-all-paths` on every Copilot turn. This allows access outside the task worktree.
+
+**Unreleased on `main`**, jobctl uses Copilot’s configured permissions by default. A resumed turn must report the saved session ID in the resume event or the result. A missing or conflicting ID fails the turn. Inspect the worktree and session before retrying.
+
+To grant broad access for trusted work, stop the idle daemon and run `jobctl serve --copilot-allow-all-tools-and-paths` in a dedicated terminal. This applies to **every Copilot turn** handled by that daemon, including retries and follow-ups across projects. Check the setting with `jobctl doctor` in another terminal. To remove the grants, stop the idle daemon and restart normally. Automatic starts omit both flags.

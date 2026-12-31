@@ -71,7 +71,10 @@ jobctl keeps unread deliveries, per-worker counts and project timelines indexed.
 
 ## Releases and upgrades
 
-**On `main` since v0.4.0** — After a restart with lower [worker limits](docs/cli.md#worker-limits), the daemon monitors all active turns immediately. You can cancel any of them while queued work waits for capacity.
+### Unreleased on `main`
+
+- After a restart with lower [worker limits](docs/cli.md#worker-limits), the daemon monitors all active turns immediately. You can cancel any of them while queued work waits for capacity.
+- Copilot must confirm its session ID before jobctl accepts a resumed reply. The daemon now leaves [Copilot permissions](docs/workers.md#copilot-permissions) at their configured defaults unless you explicitly grant all tools and paths. **v0.4.0 grants both automatically.**
 
 ### Stable release
 
