@@ -10,7 +10,7 @@
 4. [How it works](#how-it-works)
 5. [Where it works](#where-it-works)
 6. [Architecture](#architecture)
-7. [Development preview](#development-preview)
+7. [Releases and upgrades](#releases-and-upgrades)
 
 ## Why jobctl?
 
@@ -69,7 +69,11 @@ The [Ratatui dashboard](src/ui.rs) and CLI share a local [Tokio daemon](src/daem
 
 jobctl keeps unread deliveries, per-worker counts and project timelines indexed. [CI checks query performance](docs/development.md#query-performance) against 10,000 tasks and 60,000 timeline entries.
 
-## Development preview
+## Releases and upgrades
+
+**On `main` since v0.4.0** — After a restart with lower [worker limits](docs/cli.md#worker-limits), the daemon monitors all active turns immediately. You can cancel any of them while queued work waits for capacity.
+
+### Stable release
 
 - Press **U** or run `jobctl update` to [check for stable releases](docs/install.md#check-for-updates). Homebrew users can install now or opt into updates on idle shutdown.
 - `jobctl doctor` checks Git, workers, project settings and database health.

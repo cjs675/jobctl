@@ -234,7 +234,8 @@ impl Store {
         {
             return Ok(vec![]);
         }
-        // Attempt IDs order turns. Rank by backend to skip saturated queues.
+        // Recover every interrupted turn, even above reduced limits. They rank
+        // first and consume slots before any queued turn can start.
         let jobs = tx
             .prepare(
                 "WITH candidates AS (
@@ -246,8 +247,9 @@ impl Store {
             )
             SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend,c.cancel_requested,c.elapsed
             FROM candidates c JOIN runs r USING(task_id) JOIN events e ON e.id=r.input_event
-            WHERE position<=available ORDER BY waiting,c.id
-            LIMIT max(0, ?1 - (SELECT count(*) FROM claimed))",
+            WHERE NOT waiting OR position<=available ORDER BY waiting,c.id
+            LIMIT max((SELECT count(*) FROM candidates WHERE NOT waiting),
+                      ?1 - (SELECT count(*) FROM claimed))",
             )?
             .query_map([self.limits.max_workers], |r| {
                 Ok(Run {

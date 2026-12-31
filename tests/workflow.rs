@@ -413,6 +413,40 @@ fn opencode_wait_and_fallback_never_resend_prompts() {
 }
 
 #[test]
+fn restart_supervises_all_active_turns_before_filling_slots() {
+    for limit in ["2", "1"] {
+        let dir = home();
+        let h = dir.path();
+        cli_fixture(h);
+        let server = start_with(h, &["--max-workers", "2"]);
+        let first = dispatch(h, "1", "Wait");
+        let second = dispatch(h, "2", "Wait");
+        wait_phase(h, "1", "watching");
+        wait_phase(h, "2", "watching");
+        let queued = launch(h, "codex", "Complete");
+        drop(server);
+
+        let _server = start_with(
+            h,
+            &["--max-workers", limit, "--backend-limit", "opencode=1"],
+        );
+        assert_eq!(run(h, &["runs", &queued])[0]["phase"], "queued");
+        run(h, &["cancel", "2"]);
+        wait_phase(h, "2", "cancelled");
+        assert!(second.join(".interrupted").exists());
+        assert_eq!(run(h, &["runs", "1"])[0]["phase"], "watching");
+        if limit == "1" {
+            assert_eq!(run(h, &["runs", &queued])[0]["phase"], "queued");
+        } else {
+            wait_phase(h, &queued, "submitted");
+        }
+        std::fs::write(first.join(".finish"), "").unwrap();
+        wait_phase(h, "1", "submitted");
+        wait_phase(h, &queued, "submitted");
+    }
+}
+
+#[test]
 fn restart_watches_without_resending() {
     let dir = home();
     let h = dir.path();
