@@ -3,6 +3,7 @@ mod daemon;
 mod lifecycle;
 mod mcp;
 mod output;
+mod perf;
 mod profile;
 mod review;
 mod store;
@@ -186,6 +187,12 @@ enum Command {
         repo: PathBuf,
         #[arg(long, value_name = "FILE")]
         spec: Option<String>,
+    },
+    /// Show daemon resource use, worker pressure and recent request latencies
+    Perf {
+        /// Repeat once a second until interrupted
+        #[arg(long)]
+        watch: bool,
     },
     /// Diagnose the current repository, daemon and worker executables without starting them
     #[serde(skip)]
@@ -454,6 +461,16 @@ async fn run() -> Result<()> {
     }
     if let Command::Init { repo } = command {
         return config::init(&repo).await;
+    }
+    if let Command::Perf { watch } = command {
+        return perf::run(
+            &home,
+            &actor,
+            !no_start,
+            watch,
+            json || !io::stdout().is_terminal(),
+        )
+        .await;
     }
     if let Command::Doctor { repo } = command {
         return profile::doctor(&home, &actor, &repo, json || !io::stdout().is_terminal()).await;

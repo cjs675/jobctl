@@ -15,6 +15,7 @@ Use `--no-start` in scripts that should fail if the daemon is unavailable. Help,
 
 | Command | Purpose |
 | --- | --- |
+| `perf [--watch]` | [View daemon performance](/lifecycle#monitor-daemon-performance) once or once a second (v0.4) |
 | `doctor [--repo DIR]` | Check Git, daemon status and worker paths without starting workers or the daemon (v0.4) |
 | `daemon start` | Start the daemon in the background or reuse the running one |
 | `daemon status` | Show daemon state, PID, version and [worker capacity](#worker-limits) |

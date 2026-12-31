@@ -7,6 +7,12 @@ description: "Find a quiet worker, stop a turn, recover safely and measure the w
   These features require the v0.4 development build on main. Before upgrading an existing home, finish active work, stop the old daemon and back up the entire directory. The first start migrates SQLite to schema 9. Older binaries cannot open that database. Use a separate private `JOBCTL_HOME` to try the build alongside v0.3.
 </Note>
 
+## Monitor daemon performance
+
+Run `jobctl perf` for a snapshot or `jobctl perf --watch` for one sample per second. Use `--json` for JSON Lines or `--no-start` to observe an existing daemon only. Press **Ctrl+C** to exit the watcher.
+
+The report shows worker slots, queue depth, oldest queued age and logical SQLite file size. CPU and resident memory come from the local `ps` command for the daemon process alone. Unavailable measurements are null. Each latency window holds the latest 128 requests of its kind since daemon startup. Median and 95th-percentile microseconds cover request handling inside the store, excluding socket and mailbox wait, Git worktree setup, model runs and terminal drawing. Dispatch measures admission and workspace measures dashboard snapshots. Performance requests do not add samples.
+
 ## Find out what happened
 
 ```sh

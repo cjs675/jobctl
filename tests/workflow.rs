@@ -1486,6 +1486,40 @@ fn review_checks_exact_commit_and_protects_local_files() {
 }
 
 #[test]
+fn perf_observes_requests_and_capacity_without_payloads() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    assert!(failure(h, &["--no-start", "perf"]).contains("daemon"));
+    let _server = start_with(h, &["--max-workers", "1"]);
+    run(h, &["assign", "demo", "worker", "private-text"]);
+    run(h, &["board"]);
+    dashboard_request(
+        h,
+        serde_json::json!({"actor":"codex","command":{"workspace":{"scope":{},"tab":0}}}),
+    )
+    .unwrap();
+    let tree = dispatch(h, "2", "Wait");
+    wait_phase(h, "2", "watching");
+    dispatch(h, "3", "Queued");
+    let report = run(h, &["perf", "--json"]);
+    assert_eq!(report["capacity"]["active"], 1);
+    assert_eq!(report["capacity"]["queued"], 1);
+    assert!(report["oldest_queue_ms"].is_number());
+    assert!(report["database_bytes"].as_u64().unwrap() > 0);
+    assert!(report["store"]["count"].as_u64().unwrap() > 0);
+    assert_eq!(report["workspace"]["count"], 1);
+    assert_eq!(report["dispatch"]["count"], 2);
+    assert!(report["store"]["p95_us"].is_number());
+    assert!(!report.to_string().contains("private-text"));
+    assert!(!report.to_string().contains(tree.to_str().unwrap()));
+    std::fs::write(tree.join(".finish"), "").unwrap();
+    wait_phase(h, "3", "submitted");
+    assert_eq!(run(h, &["stats"])[0]["attempts"], 2);
+    assert_eq!(run(h, &["perf"])["oldest_queue_ms"], Value::Null);
+}
+
+#[test]
 fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let dir = home();
     let h = dir.path();

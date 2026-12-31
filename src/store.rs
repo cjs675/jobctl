@@ -7,6 +7,7 @@ use std::path::Path;
 pub struct Store {
     pub(crate) db: Connection,
     pub(crate) limits: Limits,
+    pub(crate) metrics: crate::perf::Metrics,
 }
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
@@ -85,10 +86,14 @@ impl Store {
                 DELETE FROM live_calls WHERE id <= (SELECT max(id) FROM live_calls)-50;
              END;"
         )?;
-        Ok(Self { db, limits })
+        Ok(Self {
+            db,
+            limits,
+            metrics: Default::default(),
+        })
     }
 
-    fn capacity(&self) -> Result<Capacity> {
+    pub(crate) fn capacity(&self) -> Result<Capacity> {
         Ok(self.db.query_row(
             "SELECT count(*) FILTER (WHERE phase!='queued'),count(*) FILTER (WHERE phase='queued')
              FROM runs WHERE phase IN ('queued','preparing','watching')",
@@ -105,6 +110,15 @@ impl Store {
     }
 
     pub fn handle(&mut self, request: &Request) -> Result<Value> {
+        let start = std::time::Instant::now();
+        let result = self.handle_inner(request);
+        if !matches!(request.command, Command::Perf { .. }) {
+            self.metrics.record(&request.command, start.elapsed());
+        }
+        result
+    }
+
+    fn handle_inner(&mut self, request: &Request) -> Result<Value> {
         use Command::*;
         let Request { actor, command } = request;
         label(actor)?;
@@ -114,8 +128,9 @@ impl Store {
                 // Only the store actor writes. Check the displayed attempt before transitioning.
                 let current:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id=? AND prompt_id=?)",params![task,prompt],|r|r.get(0))?;
                 ensure!(current,"Worker attempt changed. Inspect again.");
-                self.handle(&Request{actor:actor.clone(),command:if *retry {Retry{task:*task,confirm:true}}else{Cancel{task:*task}}})
+                self.handle_inner(&Request{actor:actor.clone(),command:if *retry {Retry{task:*task,confirm:true}}else{Cancel{task:*task}}})
             }
+            Perf{..}=>self.perf(),
             Catalog=>self.catalog(),
             Profile{action}=>self.profile(action),
             Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),
