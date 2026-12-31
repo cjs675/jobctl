@@ -1,9 +1,31 @@
 ---
 title: "Install jobctl"
-description: "Choose a Linux or macOS binary, verify it, or build from source."
+description: "Install on macOS or Linux with Homebrew, a verified release archive or a source build."
 ---
 
-The single-terminal workflow requires **jobctl 0.2 or later**. Check with `jobctl --version`. If the latest release is still v0.1, [build the current version from source](#build-from-source).
+## Install with Homebrew
+
+On macOS or Linux, install from the [jobctl tap](https://github.com/cjs675/homebrew-tap) and open the dashboard.
+
+```sh
+brew install cjs675/tap/jobctl
+jobctl
+```
+
+The formula selects the archive for your system and verifies its SHA-256 checksum. The dashboard starts the daemon in the background. Press **q** to return to your shell while workers continue, or press **Ctrl+C** twice to stop an idle daemon and exit.
+
+### Upgrade with Homebrew
+
+Let active worker turns finish before upgrading. Restart the daemon so it uses the new binary.
+
+```sh
+jobctl daemon stop
+brew update
+brew upgrade jobctl
+jobctl
+```
+
+If you’re switching from v0.1, press **Ctrl+C** in the old `jobctl serve` terminal after active turns finish. Keep the same `JOBCTL_HOME` to retain task history. Check `jobctl --version` and `jobctl daemon status` to compare the installed and running versions.
 
 ## Choose an archive
 
@@ -54,10 +76,6 @@ cargo install --locked --path .
 jobctl --version
 ```
 
-## Start jobctl
+## First run
 
-Run `jobctl`. It starts the daemon in the background and opens the dashboard in the same terminal. Press **q** to return to your shell, or press **Ctrl+C** twice to stop the idle daemon and exit. Use `jobctl daemon status` to check the running version or `jobctl daemon stop` to shut it down.
-
-Upgrading from v0.1? Let active turns finish, then press **Ctrl+C** in the old `jobctl serve` terminal before opening the new dashboard.
-
-For a guided demo with a temporary database and no model calls, try [your first handoff](/quickstart).
+Run `jobctl` to open the dashboard. Press **n** to launch a task or **f** to follow activity. For a guided demo with a temporary database and no model calls, try [your first handoff](/quickstart).
