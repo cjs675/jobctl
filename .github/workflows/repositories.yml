@@ -1,0 +1,40 @@
+name: Linux repositories
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils createrepo-c rpm
+      - name: Fetch the latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq '.tagName')
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$tag" --dir dist
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+      - name: Sign repositories with a disposable test key
+        env:
+          REPO_URL: https://cjs675.github.io/jobctl
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          gpg --batch --passphrase '' --quick-generate-key "jobctl CI test" rsa3072 sign 1d
+          SIGNING_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '$1=="fpr" {print $10; exit}')
+          export SIGNING_KEY
+          bash packaging/repositories.sh dist site
+      - name: Test APT and DNF installs
+        run: bash packaging/test-repositories.sh site "$VERSION"
