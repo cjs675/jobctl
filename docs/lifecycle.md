@@ -74,6 +74,8 @@ Use separate IDs for assignment and dispatch. Retrying the identical request as 
 
 ## Compare attempts
 
+Stats use a separate read-only SQLite connection. Each report sees a consistent snapshot while workers continue writing. Up to eight reports can wait behind the active query. If the reader is busy, retry shortly. These reports are excluded from the writer latency window in `jobctl perf`.
+
 ```sh
 jobctl stats
 jobctl stats --project demo --by model --json

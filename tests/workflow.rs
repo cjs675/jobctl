@@ -1515,7 +1515,13 @@ fn perf_observes_requests_and_capacity_without_payloads() {
     assert!(!report.to_string().contains(tree.to_str().unwrap()));
     std::fs::write(tree.join(".finish"), "").unwrap();
     wait_phase(h, "3", "submitted");
+    let before = run(h, &["perf"])["store"]["count"].clone();
     assert_eq!(run(h, &["stats"])[0]["attempts"], 2);
+    assert_eq!(
+        run(h, &["perf"])["store"]["count"],
+        before,
+        "stats should bypass the writer"
+    );
     assert_eq!(run(h, &["perf"])["oldest_queue_ms"], Value::Null);
 }
 

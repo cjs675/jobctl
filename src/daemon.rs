@@ -143,7 +143,18 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
         );
         fs::remove_file(&socket)?;
     }
-    let mut store = Store::open(&home.join("jobctl.db"), limits)?;
+    let database = home.join("jobctl.db");
+    let mut store = Store::open(&database, limits)?;
+    // One independent WAL snapshot per stats query. Keep reports off the
+    // writer and bound the backlog even with many concurrent MCP clients.
+    let mut reader = Store {
+        db: rusqlite::Connection::open_with_flags(
+            &database,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?,
+        limits: store.limits.clone(),
+        metrics: Default::default(),
+    };
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
     let (tx, mut rx) = mpsc::channel::<Envelope>(64);
@@ -164,6 +175,14 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
             }
         };
     spawn_jobs(initial, &mut controls);
+    let (reports, mut requests) = mpsc::channel::<(Arc<Request>, oneshot::Sender<Reply>)>(8);
+    let analytics = std::thread::spawn(move || {
+        while let Some((request, reply)) = requests.blocking_recv() {
+            if !reply.is_closed() {
+                let _ = reply.send(reader.handle(&request).map_err(|e| format!("{e:#}")));
+            }
+        }
+    });
     let actor = std::thread::spawn(move || {
         let refill = |store: &mut Store, controls: &mut _| match store.pending() {
             Ok(jobs) => spawn_jobs(jobs, controls),
@@ -175,6 +194,13 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                 Envelope::Client(request, reply) => {
                     if stopping {
                         let _ = reply.send(Err("daemon is stopping".into()));
+                        continue;
+                    }
+                    if matches!(request.command, Command::Stats { .. }) {
+                        if let Err(err) = reports.try_send((request, reply)) {
+                            let (_, reply) = err.into_inner();
+                            let _ = reply.send(Err("stats reader busy. Retry shortly.".into()));
+                        }
                         continue;
                     }
                     let before = store.db.total_changes();
@@ -274,6 +300,9 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
     actor
         .join()
         .map_err(|_| anyhow::anyhow!("store actor failed"))?;
+    analytics
+        .join()
+        .map_err(|_| anyhow::anyhow!("stats reader failed"))?;
     drop(lock);
     drop(stopped);
     Ok(())
