@@ -10,9 +10,10 @@ Coordinate coding agents from one terminal. Give each worker a Git worktree, fol
 
 ## Get started
 
-[Install jobctl](https://docs.jobctl.systems/install) from [GitHub Releases](https://github.com/cjs675/jobctl/releases) or run `cargo install --locked --path .` from a checkout with stable Rust.
+The single-terminal workflow requires jobctl 0.2 or later. [Install a release](https://docs.jobctl.systems/install) or build the current checkout with stable Rust.
 
 ```sh
+cargo install --locked --path .
 jobctl
 ```
 

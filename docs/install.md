@@ -3,6 +3,8 @@ title: "Install jobctl"
 description: "Choose a Linux or macOS binary, verify it, or build from source."
 ---
 
+The single-terminal workflow requires **jobctl 0.2 or later**. Check with `jobctl --version`. If the latest release is still v0.1, [build the current version from source](#build-from-source).
+
 ## Choose an archive
 
 Download one archive and `SHA256SUMS` from the same [GitHub release](https://github.com/cjs675/jobctl/releases). Run `uname -sm` in the terminal where you plan to use jobctl.
