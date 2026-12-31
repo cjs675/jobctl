@@ -38,8 +38,15 @@ fn start_with(home: &Path, args: &[&str]) -> Server {
     let mut server = Server(cmd.arg("serve").args(args).spawn().unwrap());
     for _ in 0..150 {
         assert!(server.0.try_wait().unwrap().is_none(), "daemon exited");
-        if home.join("jobctl.sock").exists()
-            && cli(home).arg("board").output().unwrap().status.success()
+        // A killed server can leave a stale socket. Probing with an auto-starting
+        // command could launch a second daemon without this test's worker limits.
+        let probe = cli(home)
+            .args(["--no-start", "daemon", "status"])
+            .output()
+            .unwrap();
+        if probe.status.success()
+            && let Ok(status) = serde_json::from_slice::<Value>(&probe.stdout)
+            && status["pid"] == server.0.id()
         {
             return server;
         }
