@@ -1310,3 +1310,80 @@ fn lifecycle_timeout_frees_capacity() {
         "timeout"
     );
 }
+
+#[test]
+fn review_checks_exact_commit_and_protects_local_files() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let tree = dispatch(h, "1", "Review");
+    wait_phase(h, "1", "submitted");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    std::fs::write(tree.join("test.txt"), "feature\n").unwrap();
+    assert!(
+        run(h, &["diff", "1"])["status"]
+            .as_str()
+            .unwrap()
+            .contains("test.txt")
+    );
+    for file in [".session", ".prompts"] {
+        std::fs::remove_file(tree.join(file)).unwrap();
+    }
+    git(&["add", "test.txt"]);
+    git(&["commit", "-m", "feat: example"]);
+    assert_eq!(
+        run(
+            h,
+            &[
+                "verify",
+                "1",
+                "--",
+                "git",
+                "ls-files",
+                "--error-unmatch",
+                "test.txt"
+            ]
+        )["passed"],
+        true
+    );
+    assert!(failure(h, &["verify", "1", "--", "false"]).contains("check failed"));
+    let diff = run(h, &["diff", "1"]);
+    let sha = diff["commit"].as_str().unwrap();
+    assert!(diff["patch"].as_str().unwrap().contains("+feature"));
+    let integrate = ["integrate", "1", "--commit", sha, "--into", "main"];
+    assert!(failure(h, &integrate).contains("approved"));
+    run(h, &["approve", "1", "Accepted"]);
+    assert!(
+        failure(h, &["integrate", "1", "--commit", "abc", "--into", "main"]).contains("commit")
+    );
+    assert!(failure(h, &["integrate", "1", "--commit", sha, "--into", "wrong"]).contains("branch"));
+    assert!(failure(h, &["cleanup", "1", "--confirm"]).contains("integrated"));
+    assert!(failure(h, &["--as", "worker-1", "cleanup", "1", "--confirm"]).contains("lead"));
+    run(h, &integrate);
+    assert!(h.join("repo/test.txt").exists());
+    std::fs::write(tree.join(".env"), "keep").unwrap();
+    std::fs::write(h.join("repo/.git/info/exclude"), ".env\n").unwrap();
+    assert!(failure(h, &["cleanup", "1", "--confirm"]).contains("clean"));
+    assert_eq!(run(h, &["cleanup", "--dry-run"])[0]["eligible"], false);
+    std::fs::remove_file(tree.join(".env")).unwrap();
+    assert_eq!(run(h, &["cleanup", "--dry-run"])[0]["eligible"], true);
+    assert!(failure(h, &["cleanup", "1", "--confirm", "--older-than", "7"]).contains("retention"));
+    assert!(tree.exists());
+    run(h, &["cleanup", "1", "--confirm"]);
+    assert!(!tree.exists());
+    assert_eq!(run(h, &["inspect", "1"])["state"], "approved");
+}

@@ -101,6 +101,7 @@ impl Store {
         label(actor)?;
         let db = &self.db;
         match command {
+            Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),
             Inspect{task}=>self.inspect(*task),
             Stats{project,by}=>crate::lifecycle::stats(db,project.as_deref(),*by),
             Logs{task,after,..}=>crate::lifecycle::logs(db,*task,*after),

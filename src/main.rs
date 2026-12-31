@@ -1,6 +1,7 @@
 mod daemon;
 mod lifecycle;
 mod output;
+mod review;
 mod store;
 mod theme;
 mod ui;
@@ -160,6 +161,11 @@ struct Limits {
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
+    #[command(flatten)]
+    #[serde(skip)]
+    Worktree(review::Action),
+    #[command(skip)]
+    Retained { after: i64 },
     /// Show the task, current run and per-turn telemetry
     Inspect { task: i64 },
     /// Stream lifecycle metadata without prompts or model output
@@ -337,6 +343,16 @@ async fn run() -> Result<()> {
             key,
             command: Box::new(command),
         };
+    }
+    if let Command::Worktree(action) = command {
+        return action
+            .run(
+                &home,
+                &actor,
+                !no_start,
+                json || !io::stdout().is_terminal(),
+            )
+            .await;
     }
     if let Command::Logs {
         task, follow: true, ..

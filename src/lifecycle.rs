@@ -32,6 +32,7 @@ pub fn parse_limit(s: &str) -> Result<(Backend, u32), String> {
 impl Store {
     pub fn inspect(&self, task: i64) -> Result<Value> {
         let mut data=self.db.query_row("SELECT t.id AS task_id,t.project,t.lead,t.worker,t.state,t.title,r.backend,r.model,r.phase,r.base,r.branch,r.repo,r.worktree,r.session,r.prompt_id,
+            (SELECT unixepoch()-unixepoch(created_at) FROM events WHERE task_id=t.id AND kind='approved' ORDER BY id DESC LIMIT 1) AS approval_age,
             a.cancel_requested,CASE WHEN r.phase IN ('preparing','watching') THEN (unixepoch('subsec')*1000-coalesce(a.activity_ms,r.updated_at*1000))>=? ELSE 0 END AS stalled
             FROM tasks t LEFT JOIN runs r ON t.id=r.task_id LEFT JOIN attempts a USING(prompt_id) WHERE t.id=?",params![i64::from(self.limits.stall_after)*1000,task],row_json).context("task not found")?;
         data["stalled"] = json!(data["stalled"] == 1);

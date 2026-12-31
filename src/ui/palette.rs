@@ -35,6 +35,9 @@ impl Palette {
             {
                 items.push(("dispatch", "Dispatch assignment", "d", Char('d')));
             }
+            if app.current().is_some() {
+                items.push(("diff", "Review worktree changes", "D", Char('D')));
+            }
             if let Some(action) = app.response_hint(actor) {
                 items.push((action, "Respond to event", "Enter", Enter));
             }
@@ -176,7 +179,7 @@ impl Palette {
                 ("gg / G", "First / last"),
                 ("gt / gT", "Next / previous tab"),
                 ("Ctrl+U / D", "Scroll half a page"),
-                ("n / d", "New task / dispatch"),
+                ("n / d / D", "New / dispatch / diff"),
                 ("Enter / a", "Respond / acknowledge"),
                 ("/   t", "Filter / themes"),
                 ("q / ^C ^C", "Quit / stop idle daemon"),

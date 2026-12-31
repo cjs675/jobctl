@@ -1,4 +1,5 @@
 mod chrome;
+mod diff;
 mod launch;
 mod live;
 mod motion;
@@ -79,6 +80,7 @@ struct App {
     workspace: Workspace,
     capacity: crate::store::Capacity,
     palette: Option<Palette>,
+    diff: Option<diff::Diff>,
     theme: Theme,
     paused: bool,
     live: Option<live::Monitor>,
@@ -243,6 +245,20 @@ impl App {
     async fn input(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<bool> {
         use KeyCode::*;
         self.notice = None;
+        if let Some(view) = &mut self.diff {
+            match view.input(client, key.code).await {
+                Ok(None) => (),
+                Ok(Some(message)) => {
+                    self.diff = None;
+                    self.notice = (!message.is_empty()).then_some(message);
+                }
+                Err(e) => {
+                    self.diff = None;
+                    self.notice = Some(clean(&e.to_string()));
+                }
+            }
+            return Ok(true);
+        }
         if let Some(form) = &mut self.response {
             match form.input(client, key).await {
                 respond::Outcome::Editing => (),
@@ -391,6 +407,15 @@ impl App {
                     self.notice = Some("Focus enabled when a row is selected".into());
                 }
                 self.save_layout(client.home);
+                return Ok(true);
+            }
+            Char('D') => {
+                if let Some(task) = self.current().and_then(|row| row["task_id"].as_i64()) {
+                    match diff::Diff::open(client, task).await {
+                        Ok(view) => self.diff = Some(view),
+                        Err(e) => self.notice = Some(clean(&e.to_string())),
+                    }
+                }
                 return Ok(true);
             }
             Char('n') => {
@@ -781,6 +806,10 @@ impl App {
                 Paragraph::new("Resize to 42×13 or larger · q quits").fg(theme.muted),
                 area,
             );
+            return None;
+        }
+        if let Some(view) = &mut self.diff {
+            view.draw(f, theme);
             return None;
         }
         if let Some(live) = &mut self.live {
