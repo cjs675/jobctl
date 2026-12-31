@@ -4,6 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
+pub const SCHEMA_VERSION: i64 = 9;
+
 pub struct Store {
     pub(crate) db: Connection,
     pub(crate) limits: Limits,
@@ -27,7 +29,7 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=9 => (),
+            1..=SCHEMA_VERSION => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {

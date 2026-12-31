@@ -128,6 +128,11 @@ pub fn checks(repo: &Path) -> Result<Vec<Vec<String>>> {
         .verify
         .context("missing [verify] in jobctl.toml")?
         .commands;
+    validate_checks(&commands)?;
+    Ok(commands)
+}
+
+fn validate_checks(commands: &[Vec<String>]) -> Result<()> {
     ensure!(
         !commands.is_empty()
             && commands
@@ -135,5 +140,35 @@ pub fn checks(repo: &Path) -> Result<Vec<Vec<String>>> {
                 .all(|c| c.first().is_some_and(|s| !s.trim().is_empty())),
         "expected nonempty verify.commands argument lists"
     );
-    Ok(commands)
+    Ok(())
+}
+
+pub fn diagnose(repo: &Path) -> Result<Vec<Backend>> {
+    let meta = repo.join("jobctl.toml").symlink_metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= crate::MAX_BODY as u64,
+        "expected a regular jobctl.toml up to 256 KiB"
+    );
+    let config = load(repo)?;
+    ensure!(
+        !config.project.name.trim().is_empty(),
+        "missing project name"
+    );
+    if let Some(verify) = config.verify {
+        validate_checks(&verify.commands)?;
+    }
+    let mut backends = Vec::new();
+    for role in config.workers.into_values() {
+        DispatchOptions {
+            repo: repo.into(),
+            backend: role.backend,
+            model: role.model,
+            base: String::new(),
+        }
+        .validate_model()?;
+        if !backends.contains(&role.backend) {
+            backends.push(role.backend);
+        }
+    }
+    Ok(backends)
 }

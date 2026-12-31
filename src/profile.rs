@@ -144,6 +144,42 @@ pub async fn resolve(
     Ok(())
 }
 
+fn database_health(home: &Path) -> Result<Value> {
+    let path = home.join("jobctl.db");
+    if !path.try_exists()? {
+        return Ok(json!({"status":"missing"}));
+    }
+    let meta = home.symlink_metadata()?;
+    ensure!(
+        meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+        "JOBCTL_HOME must be a private directory (mode 700)"
+    );
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "expected a regular database file"
+    );
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let schema: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let journal: String = db.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+    let check: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+    ensure!(check == "ok", "SQLite quick_check failed");
+    ensure!(
+        !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |r| r.get::<_, bool>(0)
+        )?,
+        "foreign key check failed"
+    );
+    let status = match schema.cmp(&crate::store::SCHEMA_VERSION) {
+        std::cmp::Ordering::Less => "upgrade_required",
+        std::cmp::Ordering::Greater => "newer_schema",
+        std::cmp::Ordering::Equal => "ok",
+    };
+    Ok(json!({"status":status,"schema":schema,"journal_mode":journal}))
+}
+
 pub async fn doctor(home: &Path, actor: &str, repo: &Path, machine: bool) -> Result<()> {
     let call = |command| {
         daemon::call(
@@ -170,10 +206,54 @@ pub async fn doctor(home: &Path, actor: &str, repo: &Path, machine: bool) -> Res
     data["daemon"] = status;
     data["home"] = json!(home);
     data["version"] = json!(env!("CARGO_PKG_VERSION"));
+    data["database"] =
+        database_health(home).unwrap_or_else(|e| json!({"status":"error","error":e.to_string()}));
+    data["git_version"] = json!(git(Path::new("."), &["--version"]).await.ok());
     data["repository"] = match git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await {
         Ok(head) => json!({"head":head,"branch":git(repo,&["branch","--show-current"]).await.ok()}),
         Err(e) => json!({"error":e.to_string()}),
     };
+    let mut actions = Vec::<String>::new();
+    match data["database"]["status"].as_str() {
+        Some("error")=>actions.push("Check home permissions and back up the entire home before investigating database damage.".into()),
+        Some("upgrade_required")=>actions.push("Finish active work, stop the daemon and back up the entire home before upgrading.".into()),
+        Some("newer_schema")=>actions.push("Use a newer jobctl binary for this database.".into()),
+        _=>{}
+    }
+    if data["daemon"]["status"] == "unreachable"
+        || (data["daemon"]["status"] == "running" && data["daemon"]["version"] != data["version"])
+    {
+        actions.push("Check daemon status and restart after active work completes.".into());
+    }
+    if data["git_version"].is_null() {
+        actions.push("Install Git and check PATH.".into());
+    }
+    if data["repository"]["error"].is_string() {
+        actions.push("Use --repo with a Git checkout containing a commit.".into());
+    }
+    data["config"] = match git(repo, &["rev-parse", "--show-toplevel"]).await {
+        Ok(root) if Path::new(&root).join("jobctl.toml").exists() => {
+            match crate::config::diagnose(Path::new(&root)) {
+                Ok(backends) => {
+                    for backend in &backends {
+                        if data["workers"][backend.name()]["available"] == false {
+                            actions.push(format!(
+                                "Install {} or update PATH before launching the daemon.",
+                                backend.name()
+                            ));
+                        }
+                    }
+                    json!({"status":"ok","backends":backends})
+                }
+                Err(e) => {
+                    actions.push("Fix jobctl.toml before running a project role.".into());
+                    json!({"status":"invalid","error":e.to_string()})
+                }
+            }
+        }
+        _ => json!({"status":"missing"}),
+    };
+    data["actions"] = json!(actions);
     if machine {
         println!("{}", serde_json::to_string_pretty(&data)?);
     } else {
@@ -184,10 +264,21 @@ pub async fn doctor(home: &Path, actor: &str, repo: &Path, machine: bool) -> Res
             get(&data, "home"),
             get(&data["daemon"], "status"),
             get(&data["daemon"], "version"),
-            get(&data, "schema"),
+            get(&data["database"], "schema"),
             get(&data["daemon"], "error")
         );
         let repo = &data["repository"];
+        for key in ["database", "config"] {
+            println!(
+                "{key}  {}  {}",
+                get(&data[key], "status"),
+                get(&data[key], "error")
+            );
+        }
+        println!("{}", get(&data, "git_version"));
+        for action in actions {
+            println!("→ {action}");
+        }
         println!(
             "Git  {} {} {}",
             get(repo, "branch"),

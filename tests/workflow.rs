@@ -1526,6 +1526,37 @@ fn perf_observes_requests_and_capacity_without_payloads() {
 }
 
 #[test]
+fn doctor_reports_old_or_damaged_storage_without_migration() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let path = h.join("jobctl.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../migrations/001.sql"))
+        .unwrap();
+    drop(db);
+    std::fs::write(h.join("repo/jobctl.toml"), "bad = [").unwrap();
+    let repo = h.join("repo");
+    let report = run(h, &["doctor", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(report["database"]["status"], "upgrade_required");
+    assert_eq!(report["database"]["schema"], 1);
+    assert_eq!(report["config"]["status"], "invalid");
+    assert!(report["actions"].as_array().unwrap().len() >= 2);
+    assert!(!h.join("jobctl.sock").exists());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    drop(db);
+    std::fs::write(&path, b"invalid database file").unwrap();
+    let report = run(h, &["doctor", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(report["database"]["status"], "error");
+    assert_eq!(std::fs::read(path).unwrap(), b"invalid database file");
+}
+
+#[test]
 fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let dir = home();
     let h = dir.path();
@@ -1534,12 +1565,21 @@ fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let path = repo.to_str().unwrap();
     let report = run(h, &["doctor", "--repo", path]);
     assert_eq!(report["daemon"]["status"], "stopped");
+    assert_eq!(report["database"]["status"], "missing");
     assert!(!h.join("jobctl.db").exists());
     let server = start_with(h, &["--backend-limit", "codex=2"]);
     let report = run(h, &["doctor", "--repo", path]);
     assert_eq!(report["workers"]["codex"]["limit"], 2);
     assert_eq!(report["workers"]["codex"]["available"], true);
     assert_eq!(report["schema"], 9);
+    assert_eq!(report["database"]["status"], "ok");
+    assert_eq!(report["database"]["journal_mode"], "wal");
+    assert!(
+        report["git_version"]
+            .as_str()
+            .unwrap()
+            .contains("git version")
+    );
     assert_eq!(report["repository"]["branch"], "main");
     run(
         h,
