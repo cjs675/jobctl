@@ -1,0 +1,230 @@
+use crate::{Command, MAX_BODY, Request};
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::{Connection, Params, Transaction, params};
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub struct Store(Connection);
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+        )?;
+        match db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
+            0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
+            1 => (),
+            version => bail!("unsupported schema {version}"),
+        }
+        Ok(Self(db))
+    }
+
+    pub fn handle(&mut self, request: &Request) -> Result<Value> {
+        use Command::*;
+        let Request { actor, command } = request;
+        label(actor)?;
+        let db = &self.0;
+        match command {
+            Serve => bail!("serve is a local command"),
+            Board { project } => list(
+                db,
+                "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
+                 WHERE ?1 IS NULL OR project=?1 ORDER BY id DESC LIMIT 100",
+                params![project],
+            ),
+            Inbox { .. } => list(
+                db,
+                "SELECT e.id AS event_id,task_id,project,title,kind,sender,
+                        substr(body,1,240) AS preview,created_at
+                 FROM events e JOIN tasks t ON t.id=e.task_id
+                 WHERE recipient=? AND NOT EXISTS (SELECT 1 FROM receipts WHERE event_id=e.id)
+                 ORDER BY e.id LIMIT 50",
+                params![actor],
+            ),
+            History { task } => list(
+                db,
+                "SELECT id AS event_id,kind,sender,recipient,substr(body,1,240) AS preview,created_at
+                 FROM events WHERE task_id=? ORDER BY id",
+                params![task],
+            ),
+            Read { event } => {
+                let mut stmt = db.prepare(
+                    "SELECT id AS event_id,task_id,kind,sender,recipient,body,created_at
+                     FROM events WHERE id=?",
+                )?;
+                stmt.query_row([event], row_json).context("event not found")
+            }
+            Ack { event } => {
+                let recipient: String = db.query_row(
+                    "SELECT recipient FROM events WHERE id=?", [event], |r| r.get(0),
+                ).context("event not found")?;
+                ensure!(actor == &recipient, "only the recipient may acknowledge this event");
+                db.execute("INSERT OR IGNORE INTO receipts VALUES(?)", [event])?;
+                Ok(json!({"acknowledged":event}))
+            }
+            Recall { project, query } => {
+                ensure!(!query.trim().is_empty() && query.len() <= 512, "expected 1–512 bytes of search terms");
+                // Treat punctuation and FTS operators as literal user input.
+                let terms = query.split_whitespace()
+                    .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                list(
+                    db,
+                    "SELECT e.id AS event_id,task_id,title,kind,created_at,
+                            substr(snippet(memory,0,'[',']',' … ',24),1,480) AS snippet
+                     FROM memory JOIN events e ON memory.rowid=e.id JOIN tasks t ON t.id=e.task_id
+                     WHERE memory MATCH ? AND t.project=? ORDER BY rank,e.id DESC LIMIT 5",
+                    params![terms, project],
+                )
+            }
+            _ => {
+                let tx = self.0.transaction()?;
+                let result = apply(&tx, actor, command)?;
+                tx.commit()?;
+                Ok(result)
+            }
+        }
+    }
+}
+
+fn label(s: &str) -> Result<()> {
+    ensure!(
+        !s.trim().is_empty() && s.len() <= 100 && s.trim() == s && !s.chars().any(char::is_control),
+        "invalid participant or project name"
+    );
+    Ok(())
+}
+
+fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
+    // List projections contain only IDs and text. Use SQL column aliases as wire keys.
+    let mut stmt = db.prepare(sql)?;
+    let rows = stmt.query_map(args, row_json)?;
+    Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
+}
+
+fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let mut obj = serde_json::Map::new();
+    for (i, name) in r.as_ref().column_names().enumerate() {
+        let value = match r.get_ref(i)? {
+            rusqlite::types::ValueRef::Integer(id) => json!(id),
+            _ => json!(r.get::<_, String>(i)?),
+        };
+        obj.insert(name.to_string(), value);
+    }
+    Ok(Value::Object(obj))
+}
+
+fn document(summary: &str, attachment: &Option<String>) -> Result<String> {
+    ensure!(!summary.trim().is_empty(), "summary cannot be empty");
+    Ok(match attachment {
+        Some(text) => format!("{summary}\n\n{text}"),
+        None => summary.to_owned(),
+    })
+}
+
+fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
+    use Command::*;
+    let (id, kind, state, recipient, body) = if let Assign {
+        project,
+        worker,
+        title,
+        spec,
+    } = c
+    {
+        label(project)?;
+        label(worker)?;
+        ensure!(worker != actor, "select a different worker");
+        ensure!(title.len() <= 512, "title too long");
+        tx.execute(
+            "INSERT INTO tasks(project,lead,worker,title,state) VALUES(?,?,?,?,'assigned')",
+            params![project, actor, worker, title],
+        )?;
+        (
+            tx.last_insert_rowid(),
+            "assigned",
+            "assigned",
+            worker.clone(),
+            document(title, spec)?,
+        )
+    } else {
+        let (id, by_worker, from, to, kind, body) = match c {
+            Start { task } => (
+                *task,
+                true,
+                "assigned",
+                "running",
+                "started",
+                "Work started".into(),
+            ),
+            Ask { task, question } => (
+                *task,
+                true,
+                "running",
+                "blocked",
+                "question",
+                question.clone(),
+            ),
+            Answer { task, answer } => {
+                (*task, false, "blocked", "running", "answer", answer.clone())
+            }
+            Submit {
+                task,
+                summary,
+                report,
+            } => (
+                *task,
+                true,
+                "running",
+                "submitted",
+                "submitted",
+                document(summary, report)?,
+            ),
+            Revise { task, feedback } => (
+                *task,
+                false,
+                "submitted",
+                "running",
+                "revision",
+                feedback.clone(),
+            ),
+            Approve { task, decision } => (
+                *task,
+                false,
+                "submitted",
+                "approved",
+                "approved",
+                decision.clone(),
+            ),
+            _ => bail!("expected a task transition"),
+        };
+        let (lead, worker, current): (String, String, String) = tx
+            .query_row(
+                "SELECT lead,worker,state FROM tasks WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .context("task not found")?;
+        let (expected, recipient) = if by_worker {
+            (worker, lead)
+        } else {
+            (lead, worker)
+        };
+        ensure!(actor == expected, "expected participant {expected}");
+        ensure!(current == from, "task is {current}, expected {from}");
+        tx.execute("UPDATE tasks SET state=? WHERE id=?", params![to, id])?;
+        (id, kind, to, recipient, body)
+    };
+    ensure!(
+        !body.trim().is_empty() && body.len() <= MAX_BODY,
+        "message must be 1–262144 bytes including attachments"
+    );
+    tx.execute(
+        "INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,?,?,?,?)",
+        params![id, kind, actor, recipient, body],
+    )?;
+    Ok(
+        json!({"task_id":id,"event_id":tx.last_insert_rowid(),"state":state,"kind":kind,"recipient":recipient}),
+    )
+}

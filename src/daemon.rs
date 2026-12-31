@@ -1,0 +1,172 @@
+use crate::{Command, Request, store::Store};
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    sync::{mpsc, oneshot, watch},
+    time::timeout,
+};
+
+type Reply = Result<Value, String>;
+type Envelope = (Arc<Request>, oneshot::Sender<Reply>);
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+// One request per connection. Length prefix prevents unbounded reads.
+async fn receive(stream: &mut UnixStream, max: usize) -> Result<Vec<u8>> {
+    let len = stream.read_u32().await? as usize;
+    ensure!(len <= max, "frame too large");
+    let mut bytes = vec![0; len];
+    stream.read_exact(&mut bytes).await?;
+    Ok(bytes)
+}
+
+async fn send(stream: &mut UnixStream, data: Vec<u8>) -> Result<()> {
+    stream.write_u32(u32::try_from(data.len())?).await?;
+    stream.write_all(&data).await?;
+    Ok(())
+}
+
+pub async fn call(home: &Path, request: Request) -> Result<Value> {
+    let mut stream = UnixStream::connect(home.join("relay.sock"))
+        .await
+        .context("cannot reach Relay, start 'relay serve' with the same RELAY_HOME")?;
+    let wait = match request.command {
+        Command::Inbox { wait } => wait,
+        _ => 0,
+    };
+    timeout(IO_TIMEOUT, send(&mut stream, serde_json::to_vec(&request)?)).await??;
+    let frame = timeout(
+        IO_TIMEOUT + Duration::from_secs(wait),
+        receive(&mut stream, 8 * 1024 * 1024),
+    )
+    .await??;
+    serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)
+}
+
+pub async fn serve(home: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)?;
+    let meta = home.symlink_metadata()?;
+    ensure!(
+        meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+        "RELAY_HOME must be a private directory (mode 700)"
+    );
+    let lock = fs::File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(home.join("relay.lock"))?;
+    lock.try_lock()
+        .context("Relay is already running in this directory")?;
+    let socket = home.join("relay.sock");
+    if let Ok(meta) = socket.symlink_metadata() {
+        ensure!(
+            meta.file_type().is_socket(),
+            "refusing to replace a non-socket"
+        );
+        fs::remove_file(&socket)?;
+    }
+    let mut store = Store::open(&home.join("relay.db"))?;
+    let listener =
+        UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
+    let (tx, mut rx) = mpsc::channel::<Envelope>(64);
+    let (updates, watcher) = watch::channel(());
+    // The store actor owns the only writer. SQLite never blocks Tokio's event loop.
+    let actor = std::thread::spawn(move || {
+        while let Some((request, reply)) = rx.blocking_recv() {
+            let result = store.handle(&request).map_err(|e| format!("{e:#}"));
+            if result.is_ok()
+                && matches!(
+                    request.command,
+                    Command::Assign { .. }
+                        | Command::Start { .. }
+                        | Command::Ask { .. }
+                        | Command::Answer { .. }
+                        | Command::Submit { .. }
+                        | Command::Revise { .. }
+                        | Command::Approve { .. }
+                )
+            {
+                updates.send_replace(());
+            }
+            let _ = reply.send(result);
+        }
+    });
+    eprintln!("Relay listening on {}", socket.display());
+    let mut clients = tokio::task::JoinSet::new();
+    let shutdown = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            _=&mut shutdown=>break,
+            _=tx.closed()=>anyhow::bail!("store actor stopped"),
+            Some(_) = clients.join_next() => (),
+            incoming=listener.accept(), if clients.len() < 128 => {
+                let (stream,_)=incoming?;
+                let tx=tx.clone();
+                let watcher=watcher.clone();
+                clients.spawn(async move{
+                    if let Err(e)=handle(stream,tx,watcher).await{
+                        eprintln!("connection: {e:#}");
+                    }
+                });
+            }
+        }
+    }
+    fs::remove_file(socket)?;
+    drop(tx);
+    clients.shutdown().await;
+    actor
+        .join()
+        .map_err(|_| anyhow::anyhow!("store actor failed"))?;
+    Ok(())
+}
+
+async fn handle(
+    mut stream: UnixStream,
+    tx: mpsc::Sender<Envelope>,
+    mut updates: watch::Receiver<()>,
+) -> Result<()> {
+    let data = timeout(IO_TIMEOUT, receive(&mut stream, 2 * 1024 * 1024)).await??;
+    let req = Arc::new(serde_json::from_slice::<Request>(&data)?);
+    drop(data);
+    let wait = match req.command {
+        Command::Inbox { wait } => wait.min(86400),
+        _ => 0,
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
+    let reply = loop {
+        // Subscribe before reading so a commit between the read and sleep cannot be lost.
+        updates.borrow_and_update();
+        let (answer, rx) = oneshot::channel();
+        tx.send((req.clone(), answer))
+            .await
+            .map_err(|_| anyhow::anyhow!("store unavailable"))?;
+        let result = rx.await?;
+        if wait == 0
+            || !result
+                .as_ref()
+                .is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty))
+        {
+            break result;
+        }
+        tokio::select! {
+            update=updates.changed()=>{update?;}
+            _=tokio::time::sleep_until(deadline)=>break result,
+            // A readiness hint can be stale. Wait for actual EOF or extra input.
+            _=stream.read_u8()=>return Ok(()),
+        }
+    };
+    timeout(IO_TIMEOUT, send(&mut stream, serde_json::to_vec(&reply)?)).await??;
+    Ok(())
+}

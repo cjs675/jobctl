@@ -1,0 +1,252 @@
+use serde_json::Value;
+use std::{
+    path::Path,
+    process::{Child, Command},
+    thread::sleep,
+    time::Duration,
+};
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn cli(home: &Path) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_relay"));
+    c.env("RELAY_HOME", home);
+    c
+}
+
+fn start(home: &Path) -> Server {
+    let mut server = Server(cli(home).arg("serve").spawn().unwrap());
+    for _ in 0..150 {
+        assert!(server.0.try_wait().unwrap().is_none(), "daemon exited");
+        if home.join("relay.sock").exists()
+            && cli(home).arg("board").output().unwrap().status.success()
+        {
+            return server;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    panic!("daemon never started")
+}
+
+fn run(home: &Path, args: &[&str]) -> Value {
+    let out = cli(home).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn home() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path();
+    std::fs::set_permissions(
+        h,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn handoff_survives_worker_and_daemon_exit() {
+    let dir = home();
+    let h = dir.path();
+    let s = start(h);
+    let call = |args: &[&str]| run(h, args);
+    let a = call(&["assign", "lighter", "a", "Fix cache"]);
+    assert_eq!(a["task_id"], 1);
+    assert_eq!(call(&["--as", "a", "inbox"])[0]["kind"], "assigned");
+    assert!(
+        !cli(h)
+            .args(["--as", "b", "start", "1"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let started = call(&["--as", "a", "start", "1"]);
+    call(&["ack", &started["event_id"].to_string()]);
+    call(&["--as", "a", "ask", "1", "Which cache?"]);
+    assert_eq!(call(&["inbox"])[0]["kind"], "question");
+    call(&["answer", "1", "The wallet cache"]);
+    std::fs::write(
+        h.join("report.md"),
+        "# Result\nFixed invalidation for wallets.",
+    )
+    .unwrap();
+    let submit = || {
+        cli(h)
+            .current_dir(h)
+            .args(["--as", "a", "submit", "1", "Fixed", "--report", "report.md"])
+            .output()
+            .unwrap()
+    };
+    assert!(submit().status.success());
+    assert!(!submit().status.success());
+    std::fs::remove_file(h.join("report.md")).unwrap();
+    drop(s);
+    let _s = start(h);
+    let hits = call(&["recall", "lighter", "invalidation"]);
+    assert_eq!(hits[0]["task_id"], 1);
+    assert_eq!(
+        call(&["recall", "other", "invalidation"]),
+        serde_json::json!([])
+    );
+    let inbox = call(&["inbox"]);
+    let id = inbox.as_array().unwrap().last().unwrap()["event_id"].to_string();
+    assert_eq!(inbox.as_array().unwrap().len(), 2);
+    assert!(
+        call(&["read", &id])["body"]
+            .as_str()
+            .unwrap()
+            .contains("wallets")
+    );
+    call(&["ack", &id]);
+    assert_eq!(call(&["inbox"]).as_array().unwrap().len(), 1);
+    call(&["approve", "1", "Verified"]);
+    assert_eq!(call(&["board"])[0]["state"], "approved");
+}
+
+#[test]
+fn waiting_inbox_ignores_other_workers() {
+    let dir = home();
+    let h = dir.path();
+    let _s = start(h);
+    let mut waiter = cli(h)
+        .args(["--as", "a", "inbox", "--wait", "5"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(100));
+    run(h, &["assign", "demo", "b", "Other work"]);
+    sleep(Duration::from_millis(100));
+    assert!(waiter.try_wait().unwrap().is_none());
+    run(h, &["assign", "demo", "a", "My work"]);
+    let out = waiter.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let messages: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(messages[0]["task_id"], 2);
+    assert_eq!(messages.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn competing_submissions_and_failed_transitions_leave_consistent_history() {
+    let dir = home();
+    let h = dir.path();
+    let _s = start(h);
+    run(h, &["assign", "demo", "a", "Test atomicity"]);
+    run(h, &["--as", "a", "start", "1"]);
+    assert!(
+        !cli(h)
+            .args(["--as", "a", "ask", "1", " "])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let submit = || {
+        cli(h)
+            .args(["--as", "a", "submit", "1", "First try"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let (mut first, mut second) = (submit(), submit());
+    assert_ne!(
+        first.wait().unwrap().success(),
+        second.wait().unwrap().success()
+    );
+    assert_eq!(run(h, &["history", "1"]).as_array().unwrap().len(), 3);
+    assert!(
+        !cli(h)
+            .args(["--as", "a", "ack", "3"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    run(h, &["revise", "1", "Add evidence"]);
+    run(h, &["--as", "a", "submit", "1", "Revised"]);
+    assert_eq!(run(h, &["history", "1"])[4]["kind"], "submitted");
+}
+
+#[test]
+fn single_daemon_and_empty_inbox_timeout() {
+    let dir = home();
+    let h = dir.path();
+    let _s = start(h);
+    let mut duplicate = Server(
+        cli(h)
+            .arg("serve")
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    for _ in 0..100 {
+        if duplicate.0.try_wait().unwrap().is_some() {
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !duplicate
+            .0
+            .try_wait()
+            .unwrap()
+            .expect("second daemon started")
+            .success()
+    );
+    let before = std::time::Instant::now();
+    assert_eq!(run(h, &["inbox", "--wait", "1"]), serde_json::json!([]));
+    assert!(before.elapsed() >= Duration::from_millis(950));
+}
+
+#[test]
+fn specs_are_copied_and_empty_assignments_roll_back() {
+    let dir = home();
+    let h = dir.path();
+    let _s = start(h);
+    assert!(
+        !cli(h)
+            .args(["assign", "demo", "a", " "])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(run(h, &["board"]), serde_json::json!([]));
+    let spec = h.join("spec.md");
+    std::fs::write(&spec, "Investigate the zero-balance issue in wallet.rs").unwrap();
+    run(
+        h,
+        &[
+            "assign",
+            "demo",
+            "a",
+            "Wallet audit",
+            "--spec",
+            spec.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(&spec, "Replaced").unwrap();
+    assert_eq!(
+        run(h, &["recall", "demo", "zero-balance wallet.rs"])[0]["event_id"],
+        1
+    );
+    assert!(
+        run(h, &["read", "1"])["body"]
+            .as_str()
+            .unwrap()
+            .contains("Investigate")
+    );
+}
