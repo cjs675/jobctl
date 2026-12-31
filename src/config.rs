@@ -4,7 +4,7 @@ use crate::{
     worker::{Backend, git},
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
@@ -34,10 +34,25 @@ struct Role {
     model: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Verify {
-    commands: Vec<Vec<String>>,
+pub struct Verify {
+    pub commands: Vec<Vec<String>>,
+    #[serde(default)]
+    pub max_retries: u8,
+    #[serde(default)]
+    automatic: bool,
+}
+
+impl Verify {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.max_retries <= 5, "verify.max_retries must be 0–5");
+        ensure!(
+            serde_json::to_vec(self)?.len() <= crate::MAX_BODY,
+            "verification plan too large"
+        );
+        validate_checks(&self.commands)
+    }
 }
 
 fn load(repo: &Path) -> Result<Config> {
@@ -69,6 +84,8 @@ backend = "codex"
 
 # [verify]
 # commands = [["cargo", "test"]]
+# automatic = true  # require --auto-verify on run
+# max_retries = 1
 "#,
     );
     let path = root.join("jobctl.toml");
@@ -86,6 +103,8 @@ pub async fn launch(
     worker: String,
     title: String,
     mut spec: Option<String>,
+    auto_verify: bool,
+    after: Vec<i64>,
 ) -> Result<Command> {
     let mut options = DispatchOptions {
         repo,
@@ -112,13 +131,43 @@ pub async fn launch(
     if let Some(path) = &mut spec {
         crate::read_markdown("--spec", path)?;
     }
+    let assignment = Assignment {
+        project: config.project.name,
+        worker,
+        title,
+        spec,
+    };
+    ensure!(
+        auto_verify || !config.verify.as_ref().is_some_and(|v| v.automatic),
+        "review verify.commands and max_retries, then run with --auto-verify"
+    );
+    let verify = if auto_verify {
+        let verify = config.verify.context("missing [verify] in jobctl.toml")?;
+        verify.validate()?;
+        Some(verify)
+    } else {
+        None
+    };
+    if !after.is_empty() {
+        let target = git(&options.repo, &["branch", "--show-current"]).await?;
+        ensure!(!target.is_empty(), "--after requires a checked-out branch");
+        return Ok(Command::Defer {
+            assignment,
+            options,
+            verify,
+            after,
+            target,
+        });
+    }
+    if let Some(verify) = verify {
+        return Ok(Command::VerifiedLaunch {
+            assignment,
+            options,
+            verify,
+        });
+    }
     Ok(Command::Launch {
-        assignment: Assignment {
-            project: config.project.name,
-            worker,
-            title,
-            spec,
-        },
+        assignment,
         options,
     })
 }
@@ -155,7 +204,7 @@ pub fn diagnose(repo: &Path) -> Result<Vec<Backend>> {
         "missing project name"
     );
     if let Some(verify) = config.verify {
-        validate_checks(&verify.commands)?;
+        verify.validate()?;
     }
     let mut backends = Vec::new();
     for role in config.workers.into_values() {

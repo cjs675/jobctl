@@ -102,7 +102,7 @@ pub async fn call(home: &Path, request: Request, auto_start: bool) -> Result<Val
     .await
     .context("daemon response timed out. Check `jobctl board` before retrying.")?
     .with_context(|| match request.command {
-        Command::Dispatch { .. } | Command::Launch { .. } => {
+        Command::ReleaseTask { .. } | Command::Defer { .. } | Command::Dispatch { .. } | Command::Launch { .. } | Command::VerifiedLaunch { .. } => {
             "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
         }
         Command::Daemon { .. } => "No daemon response. If upgrading from v0.1, stop the old foreground daemon with Ctrl+C.",
@@ -222,8 +222,10 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                                 | Command::Retry { .. }
                                 | Command::Once { .. }
                                 | Command::Cancel { .. }
+                                | Command::ReleaseTask { .. }
                                 | Command::Dispatch { .. }
                                 | Command::Launch { .. }
+                                | Command::VerifiedLaunch { .. }
                                 | Command::Respond {
                                     action: crate::Decision::Answer | crate::Decision::Revise,
                                     ..

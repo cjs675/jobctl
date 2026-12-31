@@ -40,7 +40,10 @@ impl Metrics {
         self.store.push(elapsed);
         match command {
             Command::Workspace { .. } => self.workspace.push(elapsed),
-            Command::Dispatch { .. } | Command::Launch { .. } => self.dispatch.push(elapsed),
+            Command::ReleaseTask { .. }
+            | Command::Dispatch { .. }
+            | Command::Launch { .. }
+            | Command::VerifiedLaunch { .. } => self.dispatch.push(elapsed),
             _ => {}
         }
     }

@@ -62,6 +62,7 @@ pub struct Tree {
     pub commit: String,
     pub target: String,
     pub head: String,
+    pub waiting: Vec<i64>,
 }
 
 async fn root(path: &Path) -> Result<PathBuf> {
@@ -146,6 +147,12 @@ impl Tree {
             commit,
             target,
             head,
+            waiting: row["waiting_tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .collect(),
         })
     }
 
@@ -162,7 +169,7 @@ impl Tree {
         );
         Ok(
             json!({"commit":self.commit,"target":self.target,"target_head":self.head,"base":self.base,
-            "status":status,"patch":patch,"truncated":truncated,"repo":self.repo,"worktree":self.tree}),
+            "waiting_tasks":self.waiting,"status":status,"patch":patch,"truncated":truncated,"repo":self.repo,"worktree":self.tree}),
         )
     }
 
@@ -379,7 +386,9 @@ impl Action {
                 json!({"task_id":task,"passed":true})
             }
             Self::Integrate { commit, into, .. } => {
-                tree.integrate(&row, actor, &commit, &into).await?
+                let mut receipt = tree.integrate(&row, actor, &commit, &into).await?;
+                crate::dependencies::after_merge(home, actor, &tree.waiting, &mut receipt).await;
+                receipt
             }
             Self::Cleanup { .. } | Self::IntegrateMany(_) | Self::Gc(_) => unreachable!(),
         };
@@ -388,10 +397,25 @@ impl Action {
     }
 }
 
+fn waiting_notice(data: &Value) -> String {
+    if data["waiting_tasks"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty())
+    {
+        format!(
+            "Integration may launch paid tasks {}\n",
+            data["waiting_tasks"]
+        )
+    } else {
+        String::new()
+    }
+}
+
 pub fn preview(data: &Value) -> String {
     let get = |key: &str| data[key].as_str().unwrap_or("");
     format!(
-        "{}  →  {} [{}]\ncommit {}\nbase   {}\n{}\n{}{}",
+        "{}{}  →  {} [{}]\ncommit {}\nbase   {}\n{}\n{}{}",
+        waiting_notice(data),
         get("worktree"),
         get("repo"),
         get("target"),

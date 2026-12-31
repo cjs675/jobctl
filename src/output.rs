@@ -12,6 +12,7 @@ pub fn label(command: &Command) -> &'static str {
         Command::Logs { .. } => "Logs",
         Command::Cancel { .. } | Command::Retry { .. } => "Worker",
         Command::Board { .. } => "Tasks",
+        Command::Waiting { .. } => "Waiting",
         Command::Runs { .. } => "Runs",
         Command::History { .. } => "History",
         Command::Inbox { .. } => "Inbox",
@@ -83,6 +84,24 @@ fn report(label: &str, data: &Value) {
             status
         );
         println!("{}  {} → {}", get("project"), get("lead"), get("worker"));
+        if let Some(ids) = data["waiting_on"].as_str() {
+            println!("Waiting for {ids} on {}", get("target"));
+            for parent in data["dependencies"].as_array().into_iter().flatten() {
+                println!(
+                    "  #{}  {}  {}",
+                    parent["task_id"],
+                    field(parent, "state"),
+                    field(parent, "title")
+                );
+            }
+        }
+        if data["max_retries"].is_number() {
+            println!(
+                "Automatic repairs {}/{}",
+                get("repairs"),
+                get("max_retries")
+            );
+        }
         if data["phase"].is_null() {
             return;
         }
@@ -99,6 +118,13 @@ fn report(label: &str, data: &Value) {
             "Turn    Outcome      Queue ms   Run ms   First ms   Tools   Input   Output   USD"
         );
         for row in data["attempts"].as_array().into_iter().flatten() {
+            if row["check_status"].is_string() {
+                println!(
+                    "Checks {} {}",
+                    field(row, "check_status"),
+                    field(row, "check_commit")
+                );
+            }
             let v = |key: &str| value(row, key);
             println!(
                 "{:<7} {:<12} {:>8} {:>8} {:>10} {:>7} {:>7} {:>8}   {}",
@@ -222,7 +248,11 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
             } else if row.get("state").is_some() {
                 println!(
                     "  {id}  {:<10} {} / {}  ·  {}",
-                    get("state"),
+                    if let Some(ids) = row["waiting_on"].as_str() {
+                        format!("waiting for {ids}")
+                    } else {
+                        get("state")
+                    },
                     get("project"),
                     get("title"),
                     get("worker")
@@ -280,6 +310,14 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
             field(reply, status),
             reply["event_id"]
         );
+        if reply["phase"] == "waiting" {
+            println!(
+                "    After {} on {} · jobctl advance {}",
+                reply["after"],
+                field(reply, "target"),
+                reply["task_id"]
+            );
+        }
         if reply.get("worktree").is_some() {
             println!(
                 "    {}  {}  {}",

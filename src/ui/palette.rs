@@ -29,14 +29,14 @@ impl Palette {
         if app.live.is_none() {
             items.push(("new", "New worktree task", "n", Char('n')));
             if app.tab == 0
-                && app
-                    .current()
-                    .is_some_and(|r| r["state"] == "assigned" && r["lead"] == actor)
+                && app.current().is_some_and(|r| {
+                    r["state"] == "assigned" && r["waiting_on"].is_null() && r["lead"] == actor
+                })
             {
                 items.push(("dispatch", "Dispatch assignment", "d", Char('d')));
                 items.push(("model", "Choose worker model", "m", Char('m')));
             }
-            if app.current().is_some() {
+            if app.current().is_some_and(|row| row["waiting_on"].is_null()) {
                 if app.tab == 2 {
                     items.push(("inspect", "Inspect and manage worker", "Enter", Enter));
                 }

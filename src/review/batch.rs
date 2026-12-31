@@ -126,6 +126,8 @@ impl Batch {
             )
             .await?;
             data["integrated"] = json!(commit);
+            let waiting = waiting_tasks(&trees);
+            crate::dependencies::after_merge(home, actor, &waiting, &mut data).await;
         }
         Ok(data)
     }
@@ -177,7 +179,16 @@ impl Batch {
         let tree = git(path, &["rev-parse", "HEAD^{tree}"]).await?;
         // The same merge can have different commit timestamps on the second run.
         // Bind confirmation to the content, ordered parent commits and check arguments.
-        let manifest = json!([first.repo, first.target, first.head, sources, tree, checks]);
+        let waiting = waiting_tasks(trees);
+        let manifest = json!([
+            first.repo,
+            first.target,
+            first.head,
+            sources,
+            tree,
+            checks,
+            waiting
+        ]);
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(file.as_file(), &manifest)?;
         let id = git(
@@ -204,10 +215,20 @@ impl Batch {
                     .is_empty(),
             "checks changed the candidate"
         );
-        let data = json!({"preview_id":id,"target":first.target,"target_head":first.head,"sources":sources,
+        let data = json!({"waiting_tasks":waiting,"preview_id":id,"target":first.target,"target_head":first.head,"sources":sources,
             "tree":tree,"patch":diff,"truncated":truncated,"checks_passed":checks.len()});
         Ok((data, commit))
     }
+}
+
+fn waiting_tasks(trees: &[Tree]) -> Vec<i64> {
+    let mut ids = trees
+        .iter()
+        .flat_map(|t| t.waiting.iter().copied())
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 pub fn print(data: &Value) {
@@ -226,7 +247,18 @@ pub fn print(data: &Value) {
     }
     if let Some(sha) = data["integrated"].as_str() {
         println!("Integrated {sha}");
+        if let Some(warning) = data["warning"].as_str() {
+            println!("{warning}");
+        }
+        for task in data["dependents"].as_array().into_iter().flatten() {
+            println!(
+                "  #{}  {}",
+                task["task_id"],
+                task["reason"].as_str().unwrap_or("queued")
+            );
+        }
     } else {
+        print!("{}", super::waiting_notice(data));
         println!("{}", output::clean(data["patch"].as_str().unwrap()));
         if data["truncated"] == true {
             println!(

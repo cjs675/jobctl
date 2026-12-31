@@ -1691,7 +1691,7 @@ fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let report = run(h, &["doctor", "--repo", path]);
     assert_eq!(report["workers"]["codex"]["limit"], 2);
     assert_eq!(report["workers"]["codex"]["available"], true);
-    assert_eq!(report["schema"], 10);
+    assert_eq!(report["schema"], 12);
     assert_eq!(report["database"]["status"], "ok");
     assert_eq!(report["database"]["journal_mode"], "wal");
     assert!(
@@ -2251,4 +2251,377 @@ fn telemetry_observes_first_response_and_tool_completions_without_payloads() {
     let snapshot = run(h, &["inspect", &id]);
     assert!(snapshot["attempts"][0]["first_response_ms"].is_number());
     assert!(snapshot["attempts"][0]["observed_tools"].is_null());
+}
+
+fn verification_project(h: &Path, retries: u8, script: &str) -> std::path::PathBuf {
+    let repo = h.join("repo");
+    let path = repo.join("jobctl.toml");
+    std::fs::write(repo.join(".git/info/exclude"), ".prompts\n").unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            r#"[project]
+name="demo"
+[workers.builder]
+backend="codex"
+model="tiny"
+[verify]
+automatic=true
+max_retries={retries}
+commands=[["sh","-c","{script}"],["test","-f",".prompts"]]
+"#
+        ),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn automatic_verification_repairs_in_session_and_preserves_launch_plan() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let path = verification_project(
+        h,
+        1,
+        "grep -q diagnostic .prompts || { echo diagnostic >&2; exit 1; }",
+    );
+    let root = h.join("repo");
+    let args = [
+        "run",
+        "builder",
+        "Ask first",
+        "--repo",
+        root.to_str().unwrap(),
+        "--auto-verify",
+        "--request-id",
+        "verified",
+    ];
+    let server = start(h);
+    assert!(failure(h, &args[..5]).contains("--auto-verify"));
+    let receipt = run(h, &args);
+    assert_eq!(receipt, run(h, &args));
+    wait_phase(h, "1", "blocked");
+    assert!(run(h, &["inspect", "1"])["check_status"].is_null());
+    drop(server);
+    std::fs::write(path, "invalid now").unwrap();
+    let _server = start(h);
+    run(h, &["answer", "1", "Start"]);
+    wait_phase(h, "1", "submitted");
+    let row = run(h, &["inspect", "1"]);
+    assert_eq!(row["repairs"], 1);
+    assert_eq!(row["attempts"][1]["check_status"], "failed");
+    assert_eq!(row["attempts"][2]["check_status"], "passed");
+    assert_eq!(row["check_commit"], row["base"]);
+    assert_eq!(run(h, &["board"])[0]["check_status"], "passed");
+    let history = run(h, &["history", "1"]);
+    assert_eq!(history[5]["kind"], "revision");
+    assert!(
+        history[5]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("diagnostic")
+    );
+    assert_eq!(history[6]["kind"], "submitted");
+    assert!(!run(h, &["events"]).to_string().contains("diagnostic"));
+    assert_eq!(run(h, &["approve", "1", "Reviewed"])["state"], "approved");
+}
+
+#[test]
+fn automatic_verification_caps_repairs_and_blocks_dirty_results() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let root = h.join("repo");
+    let args = [
+        "run",
+        "builder",
+        "Complete",
+        "--repo",
+        root.to_str().unwrap(),
+        "--auto-verify",
+    ];
+    verification_project(h, 6, "false");
+    assert!(failure(h, &args).contains("max_retries"));
+    verification_project(h, 2, "yes noise | head -c 100000; echo end; exit 1");
+    run(h, &args);
+    wait_phase(h, "1", "blocked");
+    let row = run(h, &["inspect", "1"]);
+    assert_eq!(row["attempts"].as_array().unwrap().len(), 3);
+    assert_eq!(row["repairs"], 2);
+    assert_eq!(row["check_status"], "failed");
+    assert!(failure(h, &["approve", "1", "oops"]).contains("blocked"));
+    run(h, &["answer", "1", "Try manually"]);
+    wait_phase(h, "1", "blocked");
+    assert_eq!(
+        run(h, &["inspect", "1"])["attempts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    verification_project(h, 0, "touch changed");
+    run(h, &args);
+    wait_phase(h, "2", "blocked");
+    assert!(
+        run(h, &["history", "2"])[2]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("changed HEAD")
+    );
+}
+
+#[test]
+fn automatic_verification_can_be_cancelled() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    verification_project(h, 2, "sleep 30");
+    run(
+        h,
+        &[
+            "run",
+            "builder",
+            "Complete",
+            "--repo",
+            h.join("repo").to_str().unwrap(),
+            "--auto-verify",
+        ],
+    );
+    for _ in 0..100 {
+        if run(h, &["inspect", "1"])["check_status"] == "running" {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(run(h, &["board"])[0]["check_status"], "running");
+    run(h, &["cancel", "1"]);
+    wait_phase(h, "1", "cancelled");
+    let row = run(h, &["inspect", "1"]);
+    assert_eq!(row["check_status"], "interrupted");
+    assert_eq!(row["repairs"], 0);
+}
+
+#[test]
+fn restart_does_not_repeat_interrupted_verification() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start(h);
+    let path = verification_project(h, 1, "true");
+    let root = h.join("repo");
+    // A completed OpenCode prompt remains readable after restart.
+    std::fs::write(
+        &path,
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("codex", "opencode")
+            .replace("tiny", "test/tiny"),
+    )
+    .unwrap();
+    std::fs::write(root.join(".git/info/exclude"), ".prompts\n.session\n").unwrap();
+    run(
+        h,
+        &[
+            "run",
+            "builder",
+            "Complete",
+            "--repo",
+            root.to_str().unwrap(),
+            "--auto-verify",
+        ],
+    );
+    wait_phase(h, "1", "submitted");
+    drop(server);
+    let db = rusqlite::Connection::open(h.join("jobctl.db")).unwrap();
+    db.execute_batch(
+        "UPDATE tasks SET state='running'; UPDATE runs SET phase='watching';
+      UPDATE attempts SET check_status='running',check_commit=NULL;",
+    )
+    .unwrap();
+    drop(db);
+    let _server = start(h);
+    wait_phase(h, "1", "failed");
+    let row = run(h, &["inspect", "1"]);
+    assert_eq!(row["check_status"], "interrupted");
+    assert_eq!(row["attempts"].as_array().unwrap().len(), 1);
+    assert!(
+        run(h, &["history", "1"])[3]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("verification interrupted")
+    );
+}
+
+fn dependency_repo(h: &Path) -> std::path::PathBuf {
+    cli_fixture(h);
+    let repo = h.join("repo");
+    std::fs::write(
+        repo.join("jobctl.toml"),
+        r#"[project]
+name="demo"
+default_branch="main"
+[workers.builder]
+backend="codex"
+model="tiny"
+[verify]
+commands=[["test","-f","one"]]
+"#,
+    )
+    .unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), ".prompts\n").unwrap();
+    repo_git(&repo, &["add", "jobctl.toml"]);
+    repo_git(&repo, &["commit", "-m", "roles"]);
+    repo
+}
+
+#[test]
+fn dependencies_survive_restart_and_launch_on_reviewed_commit() {
+    let dir = home();
+    let h = dir.path();
+    let repo = dependency_repo(h);
+    let root = repo.to_str().unwrap();
+    let server = start(h);
+    let parent = sibling(h, "1", "one");
+    let sha = repo_git(&parent, &["rev-parse", "HEAD"]);
+    let args = [
+        "run",
+        "builder",
+        "Complete",
+        "--repo",
+        root,
+        "--after",
+        "1",
+        "--auto-verify",
+        "--request-id",
+        "child",
+    ];
+    let receipt = run(h, &args);
+    assert_eq!(receipt["phase"], "waiting");
+    assert_eq!(
+        run(h, &["diff", "1"])["waiting_tasks"],
+        serde_json::json!([2])
+    );
+    assert_eq!(run(h, &args), receipt);
+    assert_eq!(run(h, &["board"])[0]["waiting_on"], "#1");
+    assert_eq!(run(h, &["waiting"])[0]["task_id"], 2);
+    assert_eq!(run(h, &["--as", "other", "waiting"]), serde_json::json!([]));
+    assert_eq!(run(h, &["waiting", "elsewhere"]), serde_json::json!([]));
+    assert_eq!(run(h, &["daemon", "status"])["queued"], 0);
+    assert!(failure(h, &["advance", "2"]).contains("submitted"));
+    assert!(failure(h, &["--as", "builder", "start", "2"]).contains("waiting"));
+    assert!(failure(h, &["dispatch", "2", "--repo", root]).contains("waiting"));
+    assert!(failure(h, &["--as", "other", "advance", "2"]).contains("lead"));
+    run(h, &["daemon", "stop"]);
+    drop(server);
+    let _server = start(h);
+    run(h, &["approve", "1", "Reviewed"]);
+    assert!(failure(h, &["advance", "2"]).contains("not integrated"));
+    assert_eq!(run(h, &["runs", "2"]), serde_json::json!([]));
+    let result = run(h, &["integrate", "1", "--into", "main", "--commit", &sha]);
+    assert_eq!(result["dependents"][0]["task_id"], 2, "{result}");
+    wait_phase(h, "2", "submitted");
+    let child = run(h, &["inspect", "2"]);
+    assert_eq!(child["base"], sha);
+    assert_eq!(child["check_status"], "passed");
+    assert_eq!(child["dependencies"][0]["task_id"], 1);
+    assert!(child["waiting_on"].is_null());
+    assert_eq!(run(h, &["waiting"]), serde_json::json!([]));
+    assert!(failure(h, &["advance", "2"]).contains("not waiting"));
+}
+
+#[test]
+fn dependencies_join_multiple_branches_and_chain_without_cycles() {
+    let dir = home();
+    let h = dir.path();
+    let repo = dependency_repo(h);
+    let root = repo.to_str().unwrap();
+    let _server = start(h);
+    sibling(h, "1", "one");
+    sibling(h, "2", "two");
+    let schedule = |ids| ["run", "builder", "Complete", "--repo", root, "--after", ids];
+    assert!(failure(h, &schedule("1,1")).contains("duplicate"));
+    assert!(failure(h, &schedule("3")).contains("earlier"));
+    assert!(failure(h, &schedule("99")).contains("earlier"));
+    assert!(failure(h, &[&["--as", "other"][..], &schedule("1")].concat()).contains("same lead"));
+    assert_eq!(run(h, &schedule("1,2"))["task_id"], 3);
+    assert_eq!(run(h, &schedule("3"))["task_id"], 4);
+    assert_eq!(
+        run(h, &["inspect", "3"])["dependencies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    for id in ["1", "2"] {
+        run(h, &["approve", id, "ok"]);
+    }
+    let batch = ["integrate-many", "1", "2", "--into", "main"];
+    let preview = run(h, &batch);
+    assert_eq!(preview["waiting_tasks"], serde_json::json!([3]));
+    assert_eq!(run(h, &schedule("1"))["task_id"], 5);
+    let stale = [
+        &batch[..],
+        &["--confirm", preview["preview_id"].as_str().unwrap()],
+    ]
+    .concat();
+    assert!(failure(h, &stale).contains("preview changed"));
+    run(h, &["cancel", "5"]);
+    assert!(run(h, &["runs", "3"]).as_array().unwrap().is_empty());
+    let merged = run(
+        h,
+        &[
+            &batch[..],
+            &["--confirm", preview["preview_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(merged["dependents"].as_array().unwrap().len(), 1);
+    wait_phase(h, "3", "submitted");
+    let row = run(h, &["inspect", "3"]);
+    assert_eq!(row["base"], merged["integrated"]);
+    let tree = Path::new(row["worktree"].as_str().unwrap());
+    assert!(tree.join("one").exists() && tree.join("two").exists());
+    assert_eq!(run(h, &["inspect", "4"])["waiting_on"], "#3");
+    assert!(failure(h, &["--as", "other", "cancel", "4"]).contains("lead"));
+    assert_eq!(run(h, &["cancel", "4"])["phase"], "assigned");
+    assert!(failure(h, &["advance", "4"]).contains("not waiting"));
+    run(h, &["--as", "builder", "start", "4"]);
+}
+
+#[test]
+fn dependencies_manual_advance_checks_branch_and_preserves_wait_on_full_queue() {
+    let dir = home();
+    let h = dir.path();
+    let repo = dependency_repo(h);
+    let _server = start_with(h, &["--max-workers", "1", "--max-queue", "0"]);
+    let parent = sibling(h, "1", "one");
+    run(
+        h,
+        &[
+            "run",
+            "builder",
+            "Complete",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--after",
+            "1",
+        ],
+    );
+    run(h, &["approve", "1", "Reviewed"]);
+    let sha = repo_git(&parent, &["rev-parse", "HEAD"]);
+    repo_git(&repo, &["merge", "--ff-only", &sha]);
+    repo_git(&repo, &["checkout", "-b", "other"]);
+    assert!(failure(h, &["advance", "2"]).contains("target branch"));
+    repo_git(&repo, &["checkout", "main"]);
+    let busy = dispatch(h, "3", "Wait");
+    wait_phase(h, "3", "watching");
+    assert!(failure(h, &["advance", "2"]).contains("queue full"));
+    assert_eq!(run(h, &["inspect", "2"])["waiting_on"], "#1");
+    std::fs::write(busy.join(".finish"), "").unwrap();
+    wait_phase(h, "3", "submitted");
+    assert_eq!(run(h, &["advance", "2"])["base"], sha);
+    wait_phase(h, "2", "submitted");
 }

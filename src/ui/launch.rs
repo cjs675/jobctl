@@ -76,7 +76,7 @@ impl Launcher {
 
     pub fn existing(row: &Value, actor: &str) -> Result<Self> {
         ensure!(
-            row["state"] == "assigned",
+            row["state"] == "assigned" && row["waiting_on"].is_null(),
             "Select an assigned task to dispatch"
         );
         ensure!(row["lead"] == actor, "Only the task lead can dispatch it");

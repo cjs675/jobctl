@@ -15,6 +15,7 @@ pub(super) struct Diff {
     lines: Vec<String>,
     scroll: u16,
     maximum: u16,
+    waiting: Vec<i64>,
     allowed: bool,
     confirm: bool,
 }
@@ -33,6 +34,12 @@ impl Diff {
             target: get("target"),
             commit: get("commit"),
             head: get("target_head"),
+            waiting: row["waiting_tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .collect(),
             allowed: row["state"] == "approved"
                 && row["lead"] == actor
                 && data["truncated"] == false
@@ -45,24 +52,39 @@ impl Diff {
         }
     }
 
-    async fn integrate(&self, client: &Client<'_>) -> Result<()> {
+    async fn integrate(&self, client: &Client<'_>) -> Result<String> {
         let row = client.call(Command::Inspect { task: self.task }).await?;
         let tree = Tree::load(&row).await?;
+        ensure!(
+            tree.waiting == self.waiting,
+            "Waiting tasks changed. Review again"
+        );
         ensure!(tree.head == self.head, "target changed. Review again");
-        tree.integrate(&row, &client.actor, &self.commit, &self.target)
+        let mut receipt = tree
+            .integrate(&row, &client.actor, &self.commit, &self.target)
             .await?;
-        Ok(())
+        crate::dependencies::after_merge(client.home, &client.actor, &tree.waiting, &mut receipt)
+            .await;
+        let mut message = format!("Integrated #{} into {}", self.task, self.target);
+        if let Some(warning) = receipt["warning"].as_str() {
+            message.push_str(&format!(" · {warning}"));
+        }
+        for task in receipt["dependents"].as_array().into_iter().flatten() {
+            let status = if task["reason"].is_string() {
+                "check with advance"
+            } else {
+                "queued"
+            };
+            message.push_str(&format!(" · #{} {status}", task["task_id"]));
+        }
+        Ok(message)
     }
 
     pub async fn input(&mut self, client: &Client<'_>, code: KeyCode) -> Result<Option<String>> {
         use KeyCode::*;
         if std::mem::take(&mut self.confirm) {
             if code == Char('y') {
-                self.integrate(client).await?;
-                return Ok(Some(format!(
-                    "Integrated #{} into {}",
-                    self.task, self.target
-                )));
+                return self.integrate(client).await.map(Some);
             }
             return Ok(None);
         }

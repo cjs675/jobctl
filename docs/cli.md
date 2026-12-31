@@ -135,6 +135,54 @@ Both `init` and `run` accept `--repo DIR`. The role name becomes the worker labe
 
 Checks only run on explicit request. Review the target repository's commands and trust the code being tested first. Each list contains an executable and its arguments. Checks run directly in the worker checkout and stop at the first failure. The worker's copy of the configuration cannot choose these commands.
 
+### Task dependencies
+
+**Unreleased on `main`.** Use `--after` to schedule a project role behind one or more existing tasks. For example, if tasks 1 and 2 implement the API and UI, schedule the integration tests before merging either branch.
+
+```sh
+jobctl run builder "Test pagination end to end" --after 1,2
+jobctl waiting
+jobctl inspect 3
+```
+
+Substitute your task IDs. The prerequisites must be distinct, earlier worker runs or waiting tasks with the same lead, repository and project. Each task can name up to 64 parents. Dependencies point only to older tasks, so cycles are impossible. Add `--auto-verify` to save the [verification plan](#automatic-verification) with the role and model.
+
+Waiting assignments appear on the board and in `jobctl waiting [PROJECT]`. They survive restarts without creating a worktree, using a queue slot or starting a paid turn. Use `jobctl inspect TASK` to see the target branch and parent states. A failed, cancelled or blocked parent holds its dependents until you resolve it and approve the result.
+
+**Integrating a prerequisite can start paid work.** `jobctl diff` and batch previews list the waiting tasks that could start. A changed list invalidates a batch confirmation. A successful `jobctl integrate`, confirmed [batch integration](/review#combine-parallel-branches) or dashboard integration checks each directly dependent task. Approval and previews alone leave it waiting. Once all parents are approved, their branch tips and the original base must be ancestors of the current HEAD on the saved target branch. Existing parent worktrees must be clean. The worker starts from that exact HEAD under normal queue limits. Integration results include queued tasks and reasons for remaining waits.
+
+After a manual Git merge, an earlier integration, or a full queue, run `jobctl advance 3` to check the prerequisites and dispatch if ready. Keep the parent branches until the task starts. Squash merges and rebases can break the ancestry check. A failed check leaves the assignment waiting. There is no background polling.
+
+To withdraw a waiting launch, run `jobctl cancel 3`. This removes its prerequisites and automatic checks and returns it to an ordinary assignment. Once dispatched, the usual [worker cancellation rules](/lifecycle#cancel-or-recover) apply.
+
+### Automatic verification
+
+**Unreleased on `main`.** Finish active work and stop the old daemon before upgrading. The first start [backs up the database](/install#automatic-pre-migration-backups) and migrates to schema 12. The v0.4.0 binary cannot open schema 12.
+
+To check each submission from the builder above, replace the existing verification section in `jobctl.toml` with this one.
+
+```toml
+[verify]
+commands = [["cargo", "fmt", "--check"], ["cargo", "test"]]
+automatic = true
+max_retries = 2
+```
+
+Review the commands and the code they will run. Start the task with explicit permission to execute checks and spend model credits on repairs.
+
+```sh
+jobctl run builder "Implement pagination" --auto-verify
+jobctl inspect 1
+```
+
+Use the returned task ID. The flag enables checking for this task, including later worker answers and revisions. Setting `automatic = true` makes `run` refuse launches without the flag. Omit that setting to keep it optional. Ordinary dispatch and dashboard launches do not load project checks.
+
+The daemon saves the command lists at launch. It runs them in order with its own permissions and environment after a worker submits, within the same worker slot and turn timeout. Checks require a clean checkout and stop on failure, a changed HEAD or a dirty worktree. Ignored files are excluded from the cleanliness check. A worker question goes straight to the lead.
+
+Failed checks can start a paid revision in the same session. `max_retries` allows 0–5 automatic repairs across the entire task, default 0. The last 2 KiB each of stdout and stderr from a failed command can enter local history and the next worker prompt. Avoid commands that print secrets. When the budget runs out the task blocks for the lead. Cancellation, timeout, a missing executable or a daemon restart during checks stops the loop. Inspect the worktree before retrying.
+
+The board shows check status. `inspect --json` includes `repairs`, `max_retries` and each attempt's `check_status` and `check_commit`. A pass applies to the recorded commit. Compare it with `jobctl diff` before approval. Passing checks leaves the task submitted for human review and never merges changes.
+
 ## Connect an MCP client
 
 Configure a trusted client to launch `jobctl mcp` over stdio. Use an absolute executable path if the client does not inherit your shell's PATH.

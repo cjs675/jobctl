@@ -13,6 +13,7 @@ use tokio::{process::Command, sync::oneshot, time::timeout};
 
 mod cli;
 mod opencode;
+mod verify;
 
 pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
     let out = timeout(
@@ -102,6 +103,8 @@ pub struct Run {
     phase: String,
     child: Option<tokio::process::Child>,
     remote_sent: bool,
+    checks: Option<String>,
+    interrupted_check: bool,
     cancelled: bool,
     usage: Usage,
     last_ping: std::time::Instant,
@@ -132,6 +135,8 @@ pub enum Progress {
     Usage(Usage),
     Created(String),
     Watching,
+    Checking,
+    Checked(verify::Outcome),
     Submitted(String),
     Blocked(String),
     Failed(String),
@@ -169,7 +174,7 @@ pub fn dispatch(
     } = options;
     let (lead, worker, state, input): (String, String, String, i64) = tx
         .query_row(
-            "SELECT lead,worker,state,e.id FROM tasks JOIN events e ON e.task_id=tasks.id
+            "SELECT lead,worker,CASE WHEN waiting_on IS NULL THEN state ELSE 'waiting' END,e.id FROM tasks JOIN events e ON e.task_id=tasks.id
          WHERE tasks.id=? AND e.kind='assigned'",
             [task],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -240,14 +245,15 @@ impl Store {
         let jobs = tx
             .prepare(
                 "WITH candidates AS (
-             SELECT r.task_id, r.phase='queued' waiting,a.id,a.cancel_requested,coalesce(max(0,unixepoch()-a.started_ms/1000),0) elapsed,
+             SELECT r.task_id, r.phase='queued' waiting,a.id,a.cancel_requested,a.check_status,coalesce(max(0,unixepoch()-a.started_ms/1000),0) elapsed,
                 row_number() OVER (PARTITION BY r.backend ORDER BY r.phase='queued',a.id) AS position,
                 coalesce(b.slots,?1) - (SELECT count(*) FROM claimed c JOIN runs active ON active.task_id=c.task_id WHERE active.backend=r.backend) available
              FROM runs r JOIN attempts a USING(prompt_id) LEFT JOIN backend_caps b ON b.backend=r.backend
              WHERE phase IN ('queued','preparing','watching') AND r.task_id NOT IN (SELECT task_id FROM claimed)
             )
-            SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend,c.cancel_requested,c.elapsed
+            SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend,c.cancel_requested,c.elapsed,v.commands,c.check_status
             FROM candidates c JOIN runs r USING(task_id) JOIN events e ON e.id=r.input_event
+            LEFT JOIN verification_plans v ON v.task_id=r.task_id
             WHERE NOT waiting OR position<=available ORDER BY waiting,c.id
             LIMIT max((SELECT count(*) FROM candidates WHERE NOT waiting),
                       ?1 - (SELECT count(*) FROM claimed))",
@@ -268,6 +274,8 @@ impl Store {
                     copilot_allow_all_tools_and_paths: self.limits.copilot_allow_all_tools_and_paths,
                     cancelled: r.get(11)?,
                     elapsed: r.get::<_, i64>(12)? as u64,
+                    checks: r.get(13)?,
+                    interrupted_check: r.get::<_, Option<String>>(14)?.as_deref() == Some("running"),
                     usage: Usage::default(),
                     last_ping: std::time::Instant::now(),
                     remote_sent: r.get::<_, String>(9)? == "watching",
@@ -303,7 +311,10 @@ impl Store {
         let change = if cancel
             && matches!(
                 change,
-                Progress::Submitted(_) | Progress::Blocked(_) | Progress::Failed(_)
+                Progress::Submitted(_)
+                    | Progress::Checked(_)
+                    | Progress::Blocked(_)
+                    | Progress::Failed(_)
             ) {
             Progress::Cancelled(
                 "Stop requested as the turn finished. Inspect the session before retrying.".into(),
@@ -311,8 +322,24 @@ impl Store {
         } else {
             change
         };
+        let mut repair = None;
+        let change = match change {
+            Progress::Checking => {
+                ensure!(!cancel, "stop requested");
+                tx.execute(
+                    "UPDATE attempts SET check_status='running' WHERE prompt_id=?",
+                    [id],
+                )?;
+                tx.execute("INSERT INTO turn_log(task_id,attempt,phase) SELECT task_id,id,'checking' FROM attempts WHERE prompt_id=?", [id])?;
+                tx.commit()?;
+                return Ok(false);
+            }
+            Progress::Checked(outcome) => outcome.finish(&tx, task, id, &mut repair)?,
+            other => other,
+        };
         let timed_out = matches!(change, Progress::Timeout(_));
         let (phase, event) = match change {
+            Progress::Checking | Progress::Checked(_) => unreachable!(),
             Progress::FirstResponse | Progress::ToolCompleted => {
                 let signal = if matches!(change, Progress::FirstResponse) {
                     "first_response"
@@ -353,6 +380,7 @@ impl Store {
         };
         let finished = event.is_some();
         if let Some((kind, state, body)) = event {
+            tx.execute("UPDATE attempts SET check_status='interrupted' WHERE prompt_id=? AND check_status='running'", [id])?;
             tx.execute("DELETE FROM claimed WHERE task_id=?", [task])?;
             tx.execute("UPDATE tasks SET state=? WHERE id=?", params![state, task])?;
             tx.execute(
@@ -364,6 +392,15 @@ impl Store {
             "UPDATE runs SET phase=?,updated_at=unixepoch() WHERE task_id=?",
             params![phase, task],
         )?;
+        if let Some(feedback) = repair {
+            // Replace the just-finished slot with one revision in the same transaction.
+            // Its new attempt rejoins the regular scheduler behind existing work.
+            tx.execute(
+                "INSERT INTO receipts VALUES((SELECT max(id) FROM events WHERE task_id=?))",
+                [task],
+            )?;
+            crate::store::apply(&tx, &lead, &crate::Command::Revise { task, feedback })?;
+        }
         if timed_out {
             tx.execute(
                 "UPDATE attempts SET outcome='timeout' WHERE prompt_id=?",
@@ -496,18 +533,35 @@ impl Run {
                 "worktree branch changed"
             );
         }
-        match self.backend {
+        ensure!(
+            !self.interrupted_check,
+            "verification interrupted by restart, inspect the worktree"
+        );
+        let reply = match self.backend {
             Backend::Opencode => self.opencode_turn(tx).await,
             _ => self.cli_turn(tx).await,
+        }?;
+        self.remote_sent = false;
+        match (self.checks.take(), reply) {
+            (Some(plan), Progress::Submitted(report)) => {
+                self.record(tx, Progress::Checking).await?;
+                self.verify(&plan, report).await
+            }
+            (_, reply) => Ok(reply),
         }
     }
 
     fn prompt(&self) -> String {
+        let requirement = if self.checks.is_some() {
+            "Automatic checks require a clean worktree. Commit intended changes before submitting. "
+        } else {
+            ""
+        };
         format!(
             "You are the worker on task {}. Work only in this worktree on {}. \
                 Keep changes local, commit your work when permitted, never push or merge. Do not invoke jobctl. \
                 Report outcomes, checks, commit IDs and remaining risks in the final reply. \
-                If you need a decision or cannot complete the task start the final reply with BLOCKED: and state why.\n\n{}",
+                {requirement}If you need a decision or cannot complete the task start the final reply with BLOCKED: and state why.\n\n{}",
             self.task, self.branch, self.input
         )
     }

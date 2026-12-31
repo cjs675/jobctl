@@ -21,6 +21,8 @@ Try `/project`, `/focus`, `/theme` or `/live`. Press `?` for keyboard help. Comm
 
 **Projects.** Press `p` and use `j` / `k` or the arrow keys to select a project or worker. Press Enter to apply the selection to Board, Inbox and Runs. Pick **All projects** to reset it. New tasks inherit the selected labels, which you can edit. Check the repository before dispatching. Selecting a project does not change the working directory.
 
+On the unreleased `main` branch, the board shows [waiting tasks](/cli#task-dependencies) with their prerequisite IDs. The diff preview lists dependent tasks that integration could launch. Integrating can start paid turns. Check `jobctl waiting` for tasks still on hold.
+
 The sidebar shows open task counts by project. Worker symbols show blocked `?`, submitted `◆`, running `●`, assigned `○` or approved `✓` work in that priority order. Totals below the tree cover all projects. The live monitor also covers all projects.
 
 **Layout.** Press **Ctrl+S** or choose `/sidebar` to show or hide the sidebar. It appears alongside the dashboard at 122 columns by 18 rows or larger when tasks exist. On smaller screens, `p` opens a temporary project list.

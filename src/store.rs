@@ -6,7 +6,7 @@ use std::path::Path;
 
 mod backup;
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub struct Store {
     pub(crate) db: Connection,
@@ -75,6 +75,12 @@ impl Store {
         }
         if version < 10 {
             db.execute_batch(include_str!("../migrations/010.sql"))?;
+        }
+        if version < 11 {
+            db.execute_batch(include_str!("../migrations/011.sql"))?;
+        }
+        if version < 12 {
+            db.execute_batch(include_str!("../migrations/012.sql"))?;
         }
         db.execute_batch(
             "CREATE TEMP TABLE backend_caps(backend TEXT PRIMARY KEY, slots INTEGER NOT NULL)",
@@ -161,6 +167,8 @@ impl Store {
                 FROM runs r JOIN tasks t ON t.id=r.task_id WHERE r.task_id>?1
                 AND ((?2 IS NULL AND t.lead=?3 AND t.state='approved') OR r.repo=?2)
                 ORDER BY r.task_id LIMIT 100",params![after,repo.as_deref().and_then(Path::to_str),actor]),
+            Waiting{project}=>list(db,"SELECT id task_id,project,title,worker,state,waiting_on,target FROM deferred_runs d JOIN tasks ON id=d.task_id
+                WHERE lead=?1 AND (?2 IS NULL OR project=?2) ORDER BY id",params![actor,project]),
             Inspect{task}=>self.inspect(*task),
             Stats{project,by,week}=>crate::lifecycle::stats(db,project.as_deref(),*by,*week),
             Events{project,after,..}=>crate::lifecycle::events(db,project.as_deref(),*after),
@@ -268,7 +276,7 @@ impl Store {
             _ => {
                 let tx = self.db.transaction()?;
                 let (result,enqueued)=if let Once{key,command}=command {
-                    ensure!(matches!(**command,Assign(_)|Dispatch{..}|Launch{..}),"invalid request");
+                    ensure!(matches!(**command,Assign(_)|Dispatch{..}|Launch{..}|VerifiedLaunch{..}|Defer{..}),"invalid request");
                     label(key)?;
                     let data=serde_json::to_string(command)?;
                     if let Some((saved,reply))=tx.query_row("SELECT command,reply FROM requests WHERE actor=? AND key=?", params![actor,key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
@@ -305,7 +313,7 @@ fn board(db: &Connection, scope: &Scope) -> Result<Value> {
     list(
         db,
         &format!(
-            "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
+            "SELECT id AS task_id,project,title,lead,worker,state,check_status,waiting_on FROM tasks
          WHERE {filter} AND (?2 IS NULL OR worker=?2)
          ORDER BY id DESC LIMIT 100"
         ),
@@ -412,8 +420,11 @@ fn respond(
     Ok(result)
 }
 
-fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
+pub(crate) fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
     use Command::*;
+    if let ReleaseTask { task, base } = c {
+        return Ok((crate::dependencies::release(tx, actor, *task, base)?, true));
+    }
     if let Retry { task, confirm } = c {
         ensure!(
             *confirm,
@@ -421,8 +432,10 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
         );
         return Ok((crate::lifecycle::retry(tx, actor, *task)?, true));
     }
-    let (id, kind, state, recipient, body) = if let Assign(assignment) | Launch { assignment, .. } =
-        c
+    let (id, kind, state, recipient, body) = if let Assign(assignment)
+    | Launch { assignment, .. }
+    | Defer { assignment, .. }
+    | VerifiedLaunch { assignment, .. } = c
     {
         let Assignment {
             project,
@@ -506,7 +519,7 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
         };
         let (lead, worker, current): (String, String, String) = tx
             .query_row(
-                "SELECT lead,worker,state FROM tasks WHERE id=?",
+                "SELECT lead,worker,CASE WHEN waiting_on IS NULL THEN state ELSE 'waiting' END FROM tasks WHERE id=?",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -541,7 +554,35 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
         "INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,?,?,?,?)",
         params![id, kind, actor, recipient, body],
     )?;
-    if let Launch { options, .. } = c {
+    if let VerifiedLaunch { verify, .. }
+    | Defer {
+        verify: Some(verify),
+        ..
+    } = c
+    {
+        verify.validate()?;
+        tx.execute(
+            "INSERT INTO verification_plans(task_id,commands,max_retries) VALUES(?,?,?)",
+            params![
+                id,
+                serde_json::to_string(&verify.commands)?,
+                verify.max_retries
+            ],
+        )?;
+    }
+    if let Defer {
+        options,
+        after,
+        target,
+        ..
+    } = c
+    {
+        return Ok((
+            crate::dependencies::defer(tx, id, actor, options, after, target)?,
+            false,
+        ));
+    }
+    if let Launch { options, .. } | VerifiedLaunch { options, .. } = c {
         return Ok((crate::worker::dispatch(tx, actor, id, options)?, true));
     }
     let event_id = tx.last_insert_rowid();

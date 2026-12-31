@@ -862,17 +862,24 @@ async fn event_loop(
 
 fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
     let get = |k| field(row, k);
-    let status = get(["state", "kind", "phase"][tab]);
+    let status = if let Some(ids) = row["waiting_on"].as_str() {
+        format!("waiting for {ids}")
+    } else {
+        get(["state", "kind", "phase"][tab])
+    };
     let id = if tab == 1 {
         format!("E{}", get("event_id"))
     } else {
         format!("#{}", get("task_id"))
     };
-    let detail = match tab {
+    let mut detail = match tab {
         0 => format!("{}  ·  {}", get("project"), get("worker")),
         1 => format!("#{}  ·  {}", get("task_id"), get("sender")),
         _ => format!("{}  {}", get("backend"), get("model")),
     };
+    if let Some(check) = row["check_status"].as_str() {
+        detail = format!("checks {check} · {detail}");
+    }
     let title = get(if tab == 2 { "branch" } else { "title" });
     let color = theme.tint(&status);
     ListItem::new(vec![

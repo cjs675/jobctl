@@ -32,12 +32,15 @@ pub fn parse_limit(s: &str) -> Result<(Backend, u32), String> {
 
 impl Store {
     pub fn inspect(&self, task: i64) -> Result<Value> {
-        let mut data=self.db.query_row("SELECT t.id AS task_id,t.project,t.lead,t.worker,t.state,t.title,r.backend,r.model,r.phase,r.base,r.branch,r.repo,r.worktree,r.session,r.prompt_id,
+        let mut data=self.db.query_row("SELECT t.id AS task_id,t.project,t.lead,t.worker,t.state,t.waiting_on,t.title,r.backend,r.model,r.phase,r.base,r.branch,r.repo,r.worktree,r.session,r.prompt_id,a.check_status,a.check_commit,
+            (SELECT repairs FROM verification_plans WHERE task_id=t.id) repairs,
+            (SELECT max_retries FROM verification_plans WHERE task_id=t.id) max_retries,
             (SELECT unixepoch()-unixepoch(created_at) FROM events WHERE task_id=t.id AND kind='approved' ORDER BY id DESC LIMIT 1) AS approval_age,
             a.cancel_requested,CASE WHEN r.phase IN ('preparing','watching') THEN (unixepoch('subsec')*1000-coalesce(a.activity_ms,r.updated_at*1000))>=? ELSE 0 END AS stalled
             FROM tasks t LEFT JOIN runs r ON t.id=r.task_id LEFT JOIN attempts a USING(prompt_id) WHERE t.id=?",params![i64::from(self.limits.stall_after)*1000,task],row_json).context("task not found")?;
+        crate::dependencies::describe(&self.db, task, &mut data)?;
         data["stalled"] = json!(data["stalled"] == 1);
-        data["attempts"]=list(&self.db,"SELECT * FROM (SELECT id,backend,model,input_event,queued_ms,started_ms,finished_ms,activity_ms,outcome,
+        data["attempts"]=list(&self.db,"SELECT * FROM (SELECT id,backend,model,input_event,check_status,check_commit,queued_ms,started_ms,finished_ms,activity_ms,outcome,
             max(0,started_ms-queued_ms) AS queue_ms,max(0,finished_ms-started_ms) AS duration_ms,input_tokens,cached_tokens,output_tokens,cost_usd,
             max(0,first_ms-started_ms) first_response_ms,observed_tools
             FROM attempts LEFT JOIN (
@@ -50,6 +53,10 @@ impl Store {
 
     pub fn cancel(&mut self, actor: &str, task: i64) -> Result<Value> {
         let tx = self.db.transaction()?;
+        if let Some(cancelled) = crate::dependencies::cancel(&tx, actor, task)? {
+            tx.commit()?;
+            return Ok(cancelled);
+        }
         let (lead,phase,prompt):(String,String,String)=tx.query_row(
             "SELECT lead,phase,prompt_id FROM tasks JOIN runs ON tasks.id=runs.task_id WHERE tasks.id=? AND state='running' AND phase IN ('queued','preparing','watching')",
             [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("no active worker for this task")?;

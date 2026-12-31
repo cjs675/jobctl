@@ -1,5 +1,6 @@
 mod config;
 mod daemon;
+mod dependencies;
 mod lifecycle;
 mod mcp;
 mod output;
@@ -185,6 +186,12 @@ enum Command {
     /// Assign and dispatch a worker role from a trusted jobctl.toml
     #[serde(skip)]
     Run {
+        /// Run trusted project checks on submissions and allow configured paid repairs
+        #[arg(long)]
+        auto_verify: bool,
+        /// Wait for approved tasks to be integrated into the current branch
+        #[arg(long, value_delimiter = ',', value_name = "TASKS")]
+        after: Vec<i64>,
         role: String,
         title: String,
         #[arg(long, default_value = ".")]
@@ -287,6 +294,28 @@ enum Command {
     Serve(Limits),
     /// Create a task and send it to the named worker
     Assign(Assignment),
+    /// List your waiting tasks and their prerequisites, optionally by project
+    Waiting { project: Option<String> },
+    /// Start a waiting task from HEAD after checking its dependencies
+    #[serde(skip)]
+    Advance { task: i64 },
+    #[command(skip)]
+    Defer {
+        assignment: Assignment,
+        options: DispatchOptions,
+        verify: Option<config::Verify>,
+        after: Vec<i64>,
+        target: String,
+    },
+    #[command(skip)]
+    ReleaseTask { task: i64, base: String },
+    // Separate wire tag so an older daemon cannot silently skip verification.
+    #[command(skip)]
+    VerifiedLaunch {
+        assignment: Assignment,
+        options: DispatchOptions,
+        verify: config::Verify,
+    },
     // Atomic assignment and launch. Older daemons reject this instead of partially assigning.
     #[command(skip)]
     Launch {
@@ -422,11 +451,13 @@ async fn run() -> Result<()> {
     if let Command::Run {
         repo,
         role,
+        auto_verify,
+        after,
         title,
         spec,
     } = command
     {
-        command = config::launch(repo, role, title, spec).await?;
+        command = config::launch(repo, role, title, spec, auto_verify, after).await?;
     }
     match &mut command {
         Command::Assign(Assignment {
@@ -459,7 +490,11 @@ async fn run() -> Result<()> {
         ensure!(
             matches!(
                 command,
-                Command::Assign(_) | Command::Dispatch { .. } | Command::Launch { .. }
+                Command::Assign(_)
+                    | Command::Dispatch { .. }
+                    | Command::Launch { .. }
+                    | Command::VerifiedLaunch { .. }
+                    | Command::Defer { .. }
             ),
             "--request-id requires assign, run or dispatch"
         );
@@ -467,6 +502,15 @@ async fn run() -> Result<()> {
             key,
             command: Box::new(command),
         };
+    }
+    if let Command::Advance { task } = command {
+        let data = dependencies::advance(&home, &actor, !no_start, task).await?;
+        if json || !io::stdout().is_terminal() {
+            println!("{}", serde_json::to_string_pretty(&data)?);
+        } else {
+            output::print("jobctl", &data, theme::Theme::load(&home));
+        }
+        return Ok(());
     }
     if let Command::Mcp { allow_handoffs } = command {
         return mcp::serve(home, actor, !no_start, allow_handoffs).await;

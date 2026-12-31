@@ -73,6 +73,9 @@ jobctl keeps unread deliveries, per-worker counts and project timelines indexed.
 
 ### Unreleased on `main`
 
+- Run `jobctl run builder "Implement pagination" --auto-verify` with a trusted [project verification plan](docs/cli.md#automatic-verification). Checks run before review. Set `verify.max_retries` to allow paid repairs in the same session. The default is zero.
+- Schedule [dependent tasks](docs/cli.md#task-dependencies) with `jobctl run builder "Test pagination" --after 1,2`. Check `jobctl waiting` to see what still needs approval and integration.
+- **Upgrade note** — Finish active work and stop the daemon before trying `main`. It [backs up the database](docs/install.md#automatic-pre-migration-backups) and migrates to schema 12. Released v0.4.0 uses schema 10 and cannot open the upgraded database.
 - After a restart with lower [worker limits](docs/cli.md#worker-limits), the daemon monitors all active turns immediately. You can cancel any of them while queued work waits for capacity.
 - Copilot must confirm its session ID before jobctl accepts a resumed reply. The daemon now leaves [Copilot permissions](docs/workers.md#copilot-permissions) at their configured defaults unless you explicitly grant all tools and paths. **v0.4.0 grants both automatically.**
 
