@@ -1,4 +1,5 @@
-# Relay
+# jobctl
+local, model-agnostic development orchestration.
 
 A local task inbox for a lead and multiple coding agents. Each participant uses the same CLI from their own terminal or worktree. Relay stores assignments, questions, answers, reports and review decisions in SQLite. No API key, model, embedding service or external index is required.
 
