@@ -10,18 +10,6 @@ toggles.forEach(el => el.onclick = () => setExplorer(tree.hidden));
 small.onchange = () => setExplorer(!small.matches);
 document.querySelector('.tabs [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
-const theme = document.querySelector('#theme')!;
-const root = document.documentElement;
-theme.textContent = root.dataset.theme || 'Mint';
-document.querySelectorAll<HTMLButtonElement>('[data-theme-button]').forEach(el => {
-  el.onclick = () => {
-    const next = theme.textContent === 'Mint' ? 'Dracula' : 'Mint';
-    root.dataset.theme = next;
-    theme.textContent = next;
-    try { localStorage.setItem('theme', next); } catch {}
-  };
-});
-
 const palette = document.querySelector<HTMLDialogElement>('#palette')!;
 const input = palette.querySelector('input')!;
 const results = [...palette.querySelectorAll('a')];
@@ -61,5 +49,5 @@ document.addEventListener('keydown', e => {
 });
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
   document.querySelector('header [data-search]')?.setAttribute('aria-label', 'Open command palette Ctrl K');
-  document.querySelectorAll('kbd').forEach(k => k.textContent = 'Ctrl K');
+  document.querySelectorAll('[data-search] kbd').forEach(k => k.textContent = 'Ctrl K');
 }

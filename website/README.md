@@ -18,7 +18,15 @@ The Pages custom domain is `jobctl.systems`. Cloudflare flattens the DNS-only ap
 
 ## Editor navigation
 
-[Editor.astro](src/components/Editor.astro) renders the explorer and file tabs from [project.ts](src/project.ts). Each file has a real URL in [pages](src/pages). Use Ctrl+K or Cmd+K to search. Arrow keys move through matching files, Enter opens a result and Escape returns to the editor. The palette button switches between Mint and Dracula.
+[Editor.astro](src/components/Editor.astro) renders the explorer and file tabs from [project.ts](src/project.ts). Each file has a real URL in [pages](src/pages). Use Ctrl+K or Cmd+K to search. Arrow keys move through matching files, Enter opens a result and Escape returns to the editor.
+
+## Themes
+
+The site defaults to Gruvbox Light. Press **t** or click the palette in the rail or status bar. Type to filter, then preview with ↑/↓, Tab/Shift+Tab, or **j**/**k** when the filter is empty. Enter or a tap saves the choice in this browser. Escape cancels. Existing Mint and Dracula preferences still work.
+
+The [picker](src/components/ThemePicker.astro) follows the [terminal picker](../src/ui/picker.rs). The nine terminal themes have web equivalents, including an ANSI-style Terminal palette. The website adds Gruvbox Light. The [theme colors](src/themes.css) drive both the sample strips and editor. Keep the accent and blue values in six-digit hex for the WebGL ribbon.
+
+With the preview running, test desktop and touch interactions from `website/` using Python Playwright and Chromium. Run `python3 tests/themes.py http://127.0.0.1:4321/`, adjusting the port to match the preview.
 
 ## Release checks
 

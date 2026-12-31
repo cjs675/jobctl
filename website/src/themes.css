@@ -1,0 +1,74 @@
+/* The document and the picker's sample strips share these tokens.
+   Keep accent and blue as six-digit hex values for the WebGL ribbon. */
+[data-theme="Gruvbox Light"] {
+  color-scheme: light;
+  --base: #fff9eb; --panel: #faf2df; --raised: #f5ebd4; --hover: #eedfc3;
+  --line: #ddcfb2; --dim: #aa987d; --muted: #766653; --text: #54483d; --bright: #3b332c;
+  --accent: #a54219; --blue: #236560; --violet: #88495e;
+  --green: #596819; --gold: #895408; --red: #b33029;
+  --logo-end: #b86b13;
+}
+[data-theme="Mint"] {
+  color-scheme: dark;
+  --base: #171922; --panel: #1c202d; --raised: #222737; --hover: #282f42;
+  --line: #333a4f; --dim: #626d8b; --muted: #939fbd; --text: #b8c4e0; --bright: #edf1ff;
+  --accent: #71e6be; --blue: #84baff; --violet: #c5a1ff;
+  --green: #95e6a2; --gold: #f7c67d; --red: #ff8787;
+}
+[data-theme="Tokyo Night"] {
+  color-scheme: dark;
+  --base: #1a1b26; --panel: #16161e; --raised: #202231; --hover: #292e42;
+  --line: #39405c; --dim: #636d94; --muted: #98a4ce; --text: #c0caf5; --bright: #dce3ff;
+  --accent: #7aa2f7; --blue: #7dcfff; --violet: #bb9af7;
+  --green: #9ece6a; --gold: #e0af68; --red: #f7768e;
+}
+[data-theme="Catppuccin Mocha"] {
+  color-scheme: dark;
+  --base: #1e1e2e; --panel: #181825; --raised: #242434; --hover: #313244;
+  --line: #45475a; --dim: #6c7086; --muted: #a6adc8; --text: #cdd6f4; --bright: #f5e0dc;
+  --accent: #cba6f7; --blue: #89dceb; --violet: #f5c2e7;
+  --green: #a6e3a1; --gold: #f9e2af; --red: #f38ba8;
+}
+[data-theme="Dracula"] {
+  color-scheme: dark;
+  --base: #282a36; --panel: #21222c; --raised: #343746; --hover: #414456;
+  --line: #474b62; --dim: #7781a9; --muted: #a7b2da; --text: #e1deed; --bright: #f8f8f2;
+  --accent: #ff79c6; --blue: #8be9fd; --violet: #bd93f9;
+  --green: #50fa7b; --gold: #f1fa8c; --red: #ff6969;
+}
+[data-theme="Nord"] {
+  color-scheme: dark;
+  --base: #2e3440; --panel: #272d38; --raised: #363e4d; --hover: #434c5e;
+  --line: #505e74; --dim: #79879c; --muted: #b7c2d5; --text: #d8dee9; --bright: #eceff4;
+  --accent: #88c0d0; --blue: #81c9e1; --violet: #d6a6d2;
+  --green: #a3be8c; --gold: #ebcb8b; --red: #ea888e;
+}
+[data-theme="Gruvbox Dark"] {
+  color-scheme: dark;
+  --base: #282828; --panel: #232323; --raised: #32302f; --hover: #3c3836;
+  --line: #504945; --dim: #887f73; --muted: #bdae93; --text: #ebdbb2; --bright: #fbf1c7;
+  --accent: #fabd2f; --blue: #8bb5a7; --violet: #d3869b;
+  --green: #b8bb26; --gold: #fe9d55; --red: #fb7271;
+}
+[data-theme="Solarized Light"] {
+  color-scheme: light;
+  --base: #fdf6e3; --panel: #f5efd9; --raised: #eee8d5; --hover: #e7e2cf;
+  --line: #c9c9b7; --dim: #8e9f9d; --muted: #50666b; --text: #405b62; --bright: #073642;
+  --accent: #006e74; --blue: #185e9a; --violet: #685098;
+  --green: #547100; --gold: #925800; --red: #bc302c;
+}
+[data-theme="GitHub Light"] {
+  color-scheme: light;
+  --base: #ffffff; --panel: #f6f8fa; --raised: #eff2f5; --hover: #ddf4ff;
+  --line: #d1d9e0; --dim: #8c959f; --muted: #59636e; --text: #393f46; --bright: #1f2328;
+  --accent: #0550ae; --blue: #6639ba; --violet: #8250df;
+  --green: #116329; --gold: #953800; --red: #cf222e;
+}
+/* Browsers have no host terminal colors. Use a high-contrast ANSI palette. */
+[data-theme="Terminal"] {
+  color-scheme: dark;
+  --base: #000000; --panel: #0c0c0c; --raised: #161616; --hover: #252525;
+  --line: #444444; --dim: #787878; --muted: #bcbcbc; --text: #dddddd; --bright: #ffffff;
+  --accent: #00ffff; --blue: #7aaaff; --violet: #ff88ff;
+  --green: #66ff66; --gold: #ffff55; --red: #ff6666;
+}

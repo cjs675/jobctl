@@ -5,39 +5,10 @@
   font-display: swap;
 }
 :root {
-  color-scheme: dark;
-  --base: #171922;
-  --panel: #1c202d;
-  --raised: #222737;
-  --hover: #282f42;
-  --line: #333a4f;
-  --dim: #626d8b;
-  --muted: #939fbd;
-  --text: #b8c4e0;
-  --bright: #edf1ff;
-  --blue: #84baff;
-  --accent: #71e6be;
-  --gold: #f7c67d;
-  --violet: #c5a1ff;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
   background: var(--base);
   color: var(--text);
   font: 14px/1.65 var(--mono);
-}
-:root[data-theme="Dracula"] {
-  --base: #282a36;
-  --panel: #21222c;
-  --raised: #343746;
-  --hover: #414456;
-  --line: #474b62;
-  --dim: #7781a9;
-  --muted: #a7b2da;
-  --text: #e1deed;
-  --bright: #f8f8f2;
-  --blue: #8be9fd;
-  --accent: #ff79c6;
-  --gold: #f1fa8c;
-  --violet: #bd93f9;
 }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 [hidden] { display: none !important; }
@@ -69,7 +40,7 @@ i:nth-child(3) { background: #47ca76; }
 .title span { font-weight: 400; color: var(--muted); }
 .resources { gap: 22px; }
 .resources a { gap: 6px; }
-.resources button { border-radius: 4px; padding: 2px 7px; border: 1px solid #ffffff26; color: var(--text); }
+.resources button { border-radius: 4px; padding: 2px 7px; border: 1px solid var(--line); color: var(--text); }
 .resources button:hover { background: var(--hover); }
 kbd { font-size: 12px; }
 .workspace { display: flex; min-width: 0; position: relative; }
@@ -134,8 +105,11 @@ footer .icon { font-size: 15px; }
 .version i { width: 7px; height: 7px; background: var(--accent); }
 .space { flex: 1; }
 footer kbd { color: var(--accent); }
+footer [data-theme-button] { height: 100%; white-space: nowrap; }
+footer [data-theme-button] kbd { border: 1px solid var(--dim); border-radius: 3px; padding: 0 4px; line-height: 1.35; font-weight: 600; }
+.query input::placeholder { color: var(--muted); opacity: 1; }
 dialog { padding: 0; background: var(--panel); color: var(--bright); border: 1px solid var(--line); border-radius: 8px; width: min(92%, 590px); box-shadow: 0 18px 60px #0006; }
-dialog::backdrop { background: #090b14b0; }
+dialog::backdrop { background: rgb(18 16 12 / 34%); }
 #palette { margin-top: 13vh; }
 .query, .results a { display: flex; align-items: center; gap: 14px; padding: 10px 16px; }
 .query { border-bottom: 1px solid var(--line); }
@@ -180,4 +154,7 @@ dialog::backdrop { background: #090b14b0; }
   small { font-size: 11px; }
   .actions { align-items: stretch; flex-direction: column-reverse; }
   article .primary { width: 100%; justify-content: center; }
+}
+@media (max-width: 400px) {
+  footer .version { display: none; }
 }

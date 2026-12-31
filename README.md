@@ -31,6 +31,10 @@ In v0.3.0 and later, press **Ctrl+P** for commands, **p** for projects, or **z**
 
 Automatic dispatch uses your installed worker CLI and can spend model credits. [Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account.
 
+## Website themes
+
+The [website](website/) opens in **Gruvbox Light**. Press **t** or select the palette icon to browse ten themes. Type to filter, use **↑** and **↓** to preview, then press **Enter** to save or **Esc** to cancel. You can also tap a theme to save it. Your browser remembers the choice separately from the terminal app.
+
 ## Try v0.4 on `main`
 
 **Before upgrading**, stop the old daemon and back up your entire jobctl home. The development build migrates the database to schema 8. Older binaries cannot reopen it. See the [upgrade notes](docs/lifecycle.md).

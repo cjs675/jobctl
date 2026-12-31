@@ -1,14 +1,18 @@
 ---
 import Icon from './Icon.astro';
+import ThemePicker from './ThemePicker.astro';
 import { files, guides, links, github, docs, release } from '../project';
 import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
+import '../themes.css';
 import '../styles.css';
+const themes = ['Gruvbox Light', 'Mint', 'Tokyo Night', 'Catppuccin Mocha', 'Dracula',
+  'Nord', 'Gruvbox Dark', 'Solarized Light', 'GitHub Light', 'Terminal'];
 const current = files.find(f => f.href === Astro.url.pathname.replace(/\/?$/, "/"))!;
 const title = 'jobctl | ' + current.title;
 const description = 'Run coding agents in parallel, give each its own Git worktree, and review submissions from one local terminal dashboard.';
 ---
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme={themes[0]}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -23,8 +27,11 @@ const description = 'Run coding agents in parallel, give each its own Git worktr
     <meta property="og:image:alt" content="The jobctl terminal dashboard with four tasks" />
     <link rel="icon" type="image/svg+xml" href="/mark.svg" />
     <link rel="preload" href={mono} as="font" type="font/woff2" crossorigin />
-    <script is:inline>
-      try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'Mint'; } catch {}
+    <script define:vars={{ themes }}>
+      try {
+        const saved = localStorage.getItem('theme');
+        if (themes.includes(saved)) document.documentElement.dataset.theme = saved;
+      } catch {}
     </script>
     <noscript><style is:inline>
       [data-explorer], [data-search], [data-theme-button] { display: none !important; }
@@ -49,7 +56,7 @@ const description = 'Run coding agents in parallel, give each its own Git worktr
         <button data-search title="Search (Ctrl or ⌘ K)" aria-label="Search"><Icon name="search" /></button>
         <a href="/quickstart/" aria-label="Quickstart" title="Quickstart"><Icon name="terminal" /></a>
         <a href={github} aria-label="Source code" title="Source code"><Icon name="github" /></a>
-        <button class="last" data-theme-button aria-label="Switch color theme" title="Switch color theme"><Icon name="palette" /></button>
+        <button class="last" data-theme-button aria-haspopup="dialog" aria-controls="theme-picker" aria-keyshortcuts="t" aria-label="Change theme" title="Change theme (t)"><Icon name="palette" /></button>
       </nav>
       <button class="shade" data-explorer aria-label="Close explorer" tabindex="-1"></button>
       <aside id="tree" aria-label="Explorer">
@@ -83,11 +90,12 @@ const description = 'Run coding agents in parallel, give each its own Git worktr
       <a href={github + '/tree/main'} class="branch-name"><Icon name="branch" /> main</a>
       <a href={github + '/releases/tag/' + release} class="version"><i></i>{release}</a>
       <span class="space"></span>
-      <button data-theme-button title="Switch color theme"><Icon name="palette" /><span id="theme">Mint</span></button>
+      <button data-theme-button aria-haspopup="dialog" aria-controls="theme-picker" aria-keyshortcuts="t" title="Change theme (t)"><Icon name="palette" /><span id="theme">{themes[0]}</span><kbd>t</kbd></button>
       <span class="encoding">UTF-8</span>
       <span class="format">{current.format}</span>
       <button data-search><kbd>⌘ K</kbd> Commands</button>
     </footer>
+    <ThemePicker themes={themes} />
     <dialog id="palette" aria-label="Command palette">
       <div class="query"><Icon name="search" /><input type="search" aria-label="Find a page" placeholder="Find a file or jump to docs…" autofocus autocomplete="off" /><button data-close>Esc</button></div>
       <div class="results">

@@ -1,0 +1,70 @@
+---
+import Icon from './Icon.astro';
+interface Props { themes: string[] }
+---
+<dialog id="theme-picker" aria-labelledby="theme-title">
+  <div class="picker-body">
+    <div class="picker-heading">
+      <Icon name="palette" />
+      <strong id="theme-title">Change theme</strong>
+      <button data-close aria-label="Esc — cancel theme change">Esc <Icon name="close" /></button>
+    </div>
+    <div class="query">
+      <span aria-hidden="true">/</span>
+      <input role="combobox" aria-label="Filter themes" aria-autocomplete="list"
+        aria-controls="theme-options" aria-expanded="true" placeholder="Type to filter"
+        autocomplete="off" spellcheck="false" autocapitalize="off" />
+    </div>
+    <div class="choices" style={`--count: ${Astro.props.themes.length}`}>
+      <div id="theme-options" role="listbox" aria-label="Themes">
+        {Astro.props.themes.map((name, index) => (
+          <div id={`theme-${index}`} role="option" data-name={name} aria-selected="false">
+            <span class="chevron" aria-hidden="true">›</span>
+            {name}
+            <span class="saved" aria-label="Saved theme">✓</span>
+            <span class="swatch" data-theme={name} aria-hidden="true"></span>
+          </div>
+        ))}
+      </div>
+      <p role="status" hidden>No matching themes</p>
+    </div>
+    <div class="hints">
+      <span><kbd>↑↓</kbd> preview</span><span><kbd>Enter</kbd> save</span><span><kbd>Esc</kbd> cancel</span>
+    </div>
+  </div>
+</dialog>
+<script src="../theme-picker.ts"></script>
+<style>
+  #theme-picker { width: min(92vw, 424px); max-width: none; max-height: none; background: var(--base); border: 1px solid var(--accent); border-radius: 5px; box-shadow: 0 14px 48px #20180630; }
+  #theme-picker::backdrop { background: rgb(20 18 16 / 16%); }
+  .picker-body { display: flex; flex-direction: column; max-height: 90dvh; }
+  .picker-heading, .hints { display: flex; align-items: center; background: var(--panel); }
+  .picker-heading { padding: 0 16px; gap: 10px; min-height: 46px; color: var(--accent); border-bottom: 1px solid var(--line); }
+  .picker-heading strong { color: var(--bright); }
+  .picker-heading button { margin-left: auto; color: var(--muted); font-size: 12px; padding: 9px 0 9px 10px; }
+  .picker-heading button:hover { color: var(--accent); }
+  .query { color: var(--accent); gap: 10px; padding-block: 5px; }
+  .query input { min-width: 0; color: var(--bright); caret-color: var(--accent); }
+  .choices { --row: 37px; padding: 6px; height: calc(var(--count) * var(--row) + 12px); overflow: auto; overscroll-behavior: contain; }
+  [role="option"] { display: flex; align-items: center; gap: 8px; height: var(--row); cursor: pointer; padding: 0 12px 0 6px; color: var(--text); }
+  [aria-selected="true"] { background: var(--hover); color: var(--bright); font-weight: 700; }
+  .chevron { color: var(--accent); visibility: hidden; font-size: 20px; }
+  [aria-selected="true"] .chevron { visibility: visible; }
+  .saved { display: none; color: var(--green); }
+  [data-saved] .saved { display: inline; }
+  .swatch { margin-left: auto; width: 100px; height: 14px; border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) 20%, var(--blue) 20% 40%, var(--green) 40% 60%, var(--gold) 60% 80%, var(--red) 80%); }
+  p { color: var(--muted); margin: 10px; }
+  .hints { justify-content: space-evenly; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); min-height: 40px; }
+  .hints kbd { color: var(--accent); font-weight: 600; }
+  @media (pointer: coarse) {
+    .choices { --row: 44px; }
+    .hints { display: none; }
+    .query input { font-size: 16px; }
+  }
+  @media (max-width: 420px) {
+    [role="option"] { font-size: 13px; gap: 5px; }
+    .swatch { width: 22%; }
+    .hints, .hints kbd { font-size: 11px; }
+  }
+</style>
