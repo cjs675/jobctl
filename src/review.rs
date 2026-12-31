@@ -1,5 +1,6 @@
 //! Git actions run in the requesting client. The daemon never executes review commands.
 mod batch;
+mod gc;
 
 use crate::{Command, Request, daemon, output, worker::git};
 use anyhow::{Context, Result, ensure};
@@ -34,6 +35,8 @@ pub enum Action {
     },
     /// Preview approved branches together, then fast-forward with --confirm ID
     IntegrateMany(batch::Batch),
+    /// Estimate retained worktree space. Preview by default, remove only with TASK --confirm
+    Gc(gc::Gc),
     /// Preview retained worktrees or remove one clean, integrated worktree
     Cleanup {
         task: Option<i64>,
@@ -211,6 +214,11 @@ impl Tree {
     }
 
     async fn removable(&self) -> Result<()> {
+        let git_dir = git(&self.tree, &["rev-parse", "--absolute-git-dir"]).await?;
+        ensure!(
+            !Path::new(&git_dir).join("locked").try_exists()?,
+            "worktree is locked"
+        );
         ensure!(
             git(
                 &self.tree,
@@ -288,6 +296,7 @@ impl Action {
             )
         };
         let task = match &self {
+            Self::Gc(gc) => return gc.run(home, actor, auto, machine).await,
             Self::Diff { task } | Self::Verify { task, .. } | Self::Integrate { task, .. } => *task,
             Self::IntegrateMany(batch) => {
                 let data = batch.run(home, actor, auto).await?;
@@ -372,7 +381,7 @@ impl Action {
             Self::Integrate { commit, into, .. } => {
                 tree.integrate(&row, actor, &commit, &into).await?
             }
-            Self::Cleanup { .. } | Self::IntegrateMany(_) => unreachable!(),
+            Self::Cleanup { .. } | Self::IntegrateMany(_) | Self::Gc(_) => unreachable!(),
         };
         println!("{}", serde_json::to_string_pretty(&data)?);
         Ok(())

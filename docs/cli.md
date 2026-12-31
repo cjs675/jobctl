@@ -87,6 +87,7 @@ Quote text containing spaces. Messages including attachments have a 256 KiB limi
 | `integrate TASK --into BRANCH --commit SHA` | Fast-forward to a reviewed commit after approval |
 | `integrate-many TASK TASK ... --into BRANCH [--confirm PREVIEW_ID]` | [Preview and combine approved branches](/review#combine-parallel-branches) with optional checks |
 | `cleanup [TASK] --dry-run [--older-than DAYS]` | Preview eligibility for worktree removal |
+| `gc [TASK] [--older-than DAYS]` | [Preview worktree disk use](/review#retire-a-worktree). Use `--repo DIR` to include unrecognized worktrees, or `gc TASK --confirm` to remove one eligible checkout. |
 | `cleanup TASK --confirm [--older-than DAYS]` | Remove one clean, approved, integrated worktree |
 
 For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requests) with `assign`, `run` or noninteractive `dispatch`.

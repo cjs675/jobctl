@@ -1409,6 +1409,50 @@ fn lifecycle_timeout_frees_capacity() {
 }
 
 #[test]
+fn gc_reports_orphans_and_only_removes_one_confirmed_integrated_tree() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let repo = h.join("repo");
+    let tree = dispatch(h, "1", "review");
+    wait_phase(h, "1", "submitted");
+    assert!(failure(h, &["gc", "1", "--confirm"]).contains("approved"));
+    run(h, &["approve", "1", "ok"]);
+    assert_eq!(run(h, &["gc"])["worktrees"][0]["eligible"], false);
+    for name in [".session", ".prompts"] {
+        std::fs::remove_file(tree.join(name)).unwrap();
+    }
+    let orphan = h.join("jobctl-99-1234abcd");
+    assert!(
+        Command::new("git")
+            .current_dir(&repo)
+            .args(["worktree", "add", "-b", "exp/jobctl-99-1234abcd"])
+            .arg(&orphan)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let report = run(h, &["gc", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(report["worktrees"][0]["eligible"], true);
+    assert!(report["reclaimable_bytes"].is_number());
+    assert_eq!(report["orphans"].as_array().unwrap().len(), 1);
+    assert!(tree.exists());
+    assert!(failure(h, &["gc", "1", "--older-than", "7", "--confirm"]).contains("retention"));
+    assert!(failure(h, &["--as", "worker-1", "gc", "1", "--confirm"]).contains("lead"));
+    std::fs::write(tree.join("local"), "keep").unwrap();
+    assert!(failure(h, &["gc", "1", "--confirm"]).contains("clean"));
+    std::fs::remove_file(tree.join("local")).unwrap();
+    assert_eq!(
+        run(h, &["gc", "1", "--confirm"])["worktrees"][0]["removed"],
+        true
+    );
+    assert!(!tree.exists() && orphan.exists());
+    assert_eq!(run(h, &["gc"])["worktrees"][0]["missing"], true);
+    assert_eq!(run(h, &["inspect", "1"])["state"], "approved");
+}
+
+#[test]
 fn review_checks_exact_commit_and_protects_local_files() {
     let dir = home();
     let h = dir.path();

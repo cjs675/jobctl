@@ -71,7 +71,9 @@ The development build keeps unread deliveries, per-worker counts and project tim
 
 ## Development preview
 
-Run `jobctl doctor` to check Git, workers, project settings and database health. Use `jobctl perf --watch` to follow queue pressure, daemon resource use and recent request latency. Historical stats run on a separate SQLite reader so workers can keep writing.
+- `jobctl doctor` checks Git, workers, project settings and database health.
+- `jobctl perf --watch` shows queue pressure, resource use and recent latency. Historical stats run on a separate SQLite reader.
+- `jobctl gc` [previews reclaimable worktree space](docs/review.md#retire-a-worktree). Removal requires a task ID and confirmation.
 
 [**v0.3.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. **v0.4 on `main`** adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), and [integration checks across approved branches](docs/review.md#combine-parallel-branches).
 

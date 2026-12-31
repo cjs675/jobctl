@@ -218,6 +218,8 @@ enum Command {
     Worktree(review::Action),
     #[command(skip)]
     Retained { after: i64 },
+    #[command(skip)]
+    GcPage { after: i64, repo: Option<PathBuf> },
     /// Show the task, current run and per-turn telemetry
     Inspect { task: i64 },
     /// Stream lifecycle metadata without prompts or model output

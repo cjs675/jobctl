@@ -76,6 +76,15 @@ Use `--configured` in place of `-- cargo test` on both commands to run [project 
 
 ## Retire a worktree
 
+On the development branch, `jobctl gc` previews your approved tasks and estimates the disk space occupied by eligible checkouts. `jobctl gc --repo .` also lists registered Git worktrees on `exp/jobctl-*` branches that this home does not recognize. They may belong to another home. Inspect them manually. Missing paths and unrecognized checkouts are never removed.
+
+```sh
+jobctl gc --repo . --older-than 7
+jobctl gc 42 --confirm --older-than 7
+```
+
+Use the task ID from your preview. Estimates use `du -sk` when available and exclude shared Git objects. Actual space freed may differ on filesystems with shared blocks. If any estimate is unavailable the total is null. The existing `cleanup` commands enforce the same removal checks.
+
 ```sh
 jobctl cleanup --dry-run --older-than 7
 jobctl cleanup 42 --confirm --older-than 7
