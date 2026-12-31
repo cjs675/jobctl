@@ -73,7 +73,7 @@ aside a:is(:hover, :focus-visible) .external { opacity: 1; }
 aside .caret { font-size: 14px; color: var(--muted); }
 aside details:not([open]) > summary .caret { transform: rotate(-90deg); }
 aside .icon, .tabs .icon { color: var(--muted); }
-[aria-current] .icon, .title .icon { color: var(--accent); }
+[aria-current] .icon { color: var(--accent); }
 .editor { flex: 1; min-width: 0; display: grid; grid-template-rows: 44px minmax(0,1fr); }
 .tabs { display: flex; overflow-x: auto; white-space: nowrap; scrollbar-width: none; background: var(--panel); box-shadow: inset 0 -1px var(--line); }
 .tabs a { font-size: 12px; padding: 0 22px; gap: 9px; border-right: 1px solid var(--line); }
@@ -155,7 +155,7 @@ dialog::backdrop { background: rgb(20 18 16 / 19%); backdrop-filter: blur(2px); 
 }
 @media (max-width: 620px) {
   body { grid-template-rows: 46px minmax(0,1fr) 32px; }
-  .numbers, .resources span:not(.icon), .resources kbd, .resources .external, .title .icon, .encoding, .format { display: none; }
+  .numbers, .resources span:not(.icon), .resources kbd, .resources .external, .encoding, .format { display: none; }
   .resources { gap: 16px; }
   .resources button { box-shadow: none; padding: 0; }
   .resources .icon { font-size: 19px; }

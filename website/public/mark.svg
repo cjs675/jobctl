@@ -1,5 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 32">
-  <rect width="36" height="32" rx="6" fill="#272720"/>
-  <path stroke="#fbfaf6" fill="none" stroke-width="3.5" d="m7 8 8 8-8 8"/>
-  <path stroke="#ec714c" stroke-width="3.5" d="M18 24h12"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" color="#272720">
+  <title>jobctl</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f4efe3; }
+      .cores { fill: #ed9353; }
+    }
+  </style>
+  <path fill="none" stroke="currentColor" stroke-width="1.6" d="M16 12v4M6 20v-4h20v4"/>
+  <path fill="currentColor" fill-rule="evenodd"
+    d="M10 0h12v12H10z M12.5 2.5h7v7h-7z
+       M0 20h12v12H0z M2.5 22.5h7v7h-7z
+       M20 20h12v12H20z M22.5 22.5h7v7h-7z"/>
+  <path class="cores" fill="#c0662b" d="M14.5 4.5h3v3h-3z M4.5 24.5h3v3h-3z M24.5 24.5h3v3h-3z"/>
 </svg>

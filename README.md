@@ -1,4 +1,4 @@
-# jobctl
+# <img src="website/public/mark.svg" alt="" width="40" height="40" align="absmiddle"> jobctl
 
 **Run coding agents in parallel from one terminal.** Give each agent a Git worktree, follow progress live, and decide what to merge.
 
