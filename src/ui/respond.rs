@@ -38,7 +38,7 @@ impl Response {
     pub fn new(event: &Value) -> Option<Self> {
         let action = match event["kind"].as_str()? {
             "submitted" => Decision::Revise,
-            "question" | "failed" => Decision::Answer,
+            "question" | "failed" | "cancelled" => Decision::Answer,
             _ => return None,
         };
         Some(Self {
@@ -46,7 +46,7 @@ impl Response {
             event: event["event_id"].as_i64()?,
             sender: field(event, "sender"),
             excerpt: field(event, "body").chars().take(200).collect(),
-            failed: event["kind"] == "failed",
+            failed: event["kind"] == "failed" || event["kind"] == "cancelled",
             action,
             message: String::new(),
             alternate: String::new(),

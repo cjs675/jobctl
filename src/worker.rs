@@ -87,7 +87,7 @@ impl rusqlite::types::FromSql for Backend {
 
 pub struct Run {
     backend: Backend,
-    task: i64,
+    pub(crate) task: i64,
     repo: PathBuf,
     base: String,
     branch: String,
@@ -97,9 +97,34 @@ pub struct Run {
     prompt_id: String,
     input: String,
     phase: String,
+    child: Option<tokio::process::Child>,
+    remote_sent: bool,
+    cancelled: bool,
+    usage: Usage,
+    last_ping: std::time::Instant,
+    elapsed: u64,
 }
 
+#[derive(Default, Clone, Copy)]
+pub struct Usage {
+    input: Option<i64>,
+    cached: Option<i64>,
+    output: Option<i64>,
+    cost: Option<f64>,
+}
+impl Usage {
+    fn capture(&mut self, u: &Value) {
+        let count = |key: &str| u[key].as_i64().filter(|n| *n >= 0);
+        self.input = count("input_tokens");
+        self.cached = count("cached_input_tokens").or_else(|| count("cache_read_input_tokens"));
+        self.output = count("output_tokens");
+    }
+}
 pub enum Progress {
+    Heartbeat,
+    Cancelled(String),
+    Timeout(String),
+    Usage(Usage),
     Created(String),
     Watching,
     Submitted(String),
@@ -197,16 +222,25 @@ pub fn dispatch(
 impl Store {
     pub fn pending(&mut self) -> Result<Vec<Run>> {
         let tx = self.db.transaction()?;
-        // The latest event orders dispatches, answers and revisions by queue
-        // entry, independently of task creation time. Only claim free slots.
+        if tx.query_row("SELECT count(*) FROM claimed", [], |r| r.get::<_, u32>(0))?
+            >= self.limits.max_workers
+        {
+            return Ok(vec![]);
+        }
+        // Attempt IDs order turns. Rank by backend to skip saturated queues.
         let jobs = tx
             .prepare(
-                "SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend
-            FROM runs r JOIN events e ON e.id=r.input_event
-            WHERE phase IN ('queued','preparing','watching')
-              AND r.task_id NOT IN (SELECT task_id FROM claimed)
-            ORDER BY phase='queued', (SELECT max(id) FROM events WHERE task_id=r.task_id)
-            LIMIT max(0, ? - (SELECT count(*) FROM claimed))",
+                "WITH candidates AS (
+             SELECT r.task_id, r.phase='queued' waiting,a.id,a.cancel_requested,coalesce(max(0,unixepoch()-a.started_ms/1000),0) elapsed,
+                row_number() OVER (PARTITION BY r.backend ORDER BY r.phase='queued',a.id) AS position,
+                coalesce(b.slots,?1) - (SELECT count(*) FROM claimed c JOIN runs active ON active.task_id=c.task_id WHERE active.backend=r.backend) available
+             FROM runs r JOIN attempts a USING(prompt_id) LEFT JOIN backend_caps b ON b.backend=r.backend
+             WHERE phase IN ('queued','preparing','watching') AND r.task_id NOT IN (SELECT task_id FROM claimed)
+            )
+            SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend,c.cancel_requested,c.elapsed
+            FROM candidates c JOIN runs r USING(task_id) JOIN events e ON e.id=r.input_event
+            WHERE position<=available ORDER BY waiting,c.id
+            LIMIT max(0, ?1 - (SELECT count(*) FROM claimed))",
             )?
             .query_map([self.limits.max_workers], |r| {
                 Ok(Run {
@@ -221,6 +255,12 @@ impl Store {
                     input: r.get(8)?,
                     phase: r.get(9)?,
                     backend: r.get(10)?,
+                    cancelled: r.get(11)?,
+                    elapsed: r.get::<_, i64>(12)? as u64,
+                    usage: Usage::default(),
+                    last_ping: std::time::Instant::now(),
+                    remote_sent: r.get::<_, String>(9)? == "watching",
+                    child: None,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -244,7 +284,36 @@ impl Store {
              WHERE t.id=? AND r.prompt_id=? AND t.state='running' AND phase IN ('preparing','watching')",
             params![task, id], |r| Ok((r.get(0)?, r.get(1)?)),
         ).context("stale run")?;
+        let cancel: bool = tx.query_row(
+            "SELECT cancel_requested FROM attempts WHERE prompt_id=?",
+            [id],
+            |r| r.get(0),
+        )?;
+        let change = if cancel
+            && matches!(
+                change,
+                Progress::Submitted(_) | Progress::Blocked(_) | Progress::Failed(_)
+            ) {
+            Progress::Cancelled(
+                "Stop requested as the turn finished. Inspect the session before retrying.".into(),
+            )
+        } else {
+            change
+        };
+        let timed_out = matches!(change, Progress::Timeout(_));
         let (phase, event) = match change {
+            Progress::Usage(u) => {
+                tx.execute("UPDATE attempts SET input_tokens=?,cached_tokens=?,output_tokens=?,cost_usd=? WHERE prompt_id=?",params![u.input,u.cached,u.output,u.cost,id])?;
+                tx.commit()?;
+                return Ok(false);
+            }
+            Progress::Heartbeat => {
+                tx.execute("UPDATE attempts SET activity_ms=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE prompt_id=?",[id])?;
+                tx.commit()?;
+                return Ok(false);
+            }
+            Progress::Cancelled(s) => ("cancelled", Some(("cancelled", "blocked", s))),
+            Progress::Timeout(s) => ("failed", Some(("failed", "blocked", s))),
             Progress::Created(session) => {
                 tx.execute(
                     "UPDATE runs SET session=? WHERE task_id=?",
@@ -270,6 +339,12 @@ impl Store {
             "UPDATE runs SET phase=?,updated_at=unixepoch() WHERE task_id=?",
             params![phase, task],
         )?;
+        if timed_out {
+            tx.execute(
+                "UPDATE attempts SET outcome='timeout' WHERE prompt_id=?",
+                [id],
+            )?;
+        }
         tx.commit()?;
         Ok(finished)
     }
@@ -291,16 +366,62 @@ impl Run {
         read.await?.map_err(anyhow::Error::msg)
     }
 
-    pub async fn supervise(mut self, tx: Mailbox) {
-        let change = match self.execute(&tx).await {
-            Ok(change) => change,
-            Err(e) => Progress::Failed(format!(
-                "{}: {}. Check `jobctl runs {}` before retrying.",
-                self.backend.name(),
-                e.to_string().lines().next().unwrap_or("worker failed"),
-                self.task
-            )),
+    async fn heartbeat(&mut self, tx: &Mailbox) -> Result<()> {
+        if self.last_ping.elapsed() >= Duration::from_secs(5) {
+            self.record(tx, Progress::Heartbeat).await?;
+            self.last_ping = std::time::Instant::now()
+        }
+        Ok(())
+    }
+    pub async fn supervise(mut self, tx: Mailbox, cancel: oneshot::Receiver<()>, seconds: u64) {
+        let remaining = seconds.saturating_sub(self.elapsed);
+        let result = if self.cancelled {
+            None
+        } else if remaining == 0 {
+            Some(Err(()))
+        } else {
+            tokio::select! {
+                biased;
+                _=cancel=>None,
+                _=tokio::time::sleep(Duration::from_secs(remaining))=>Some(Err(())),
+                r=self.execute(&tx)=>Some(Ok(r))
+            }
         };
+        // A cancelled stream future leaves the child owned by this supervisor.
+        self.stop_child().await;
+        let change = match result {
+            None | Some(Err(())) => {
+                let detail = if self.backend == Backend::Opencode && self.remote_sent {
+                    if matches!(
+                        timeout(Duration::from_secs(5), self.interrupt()).await,
+                        Ok(Ok(()))
+                    ) {
+                        "OpenCode interrupt sent. Check session before retrying."
+                    } else {
+                        "OpenCode interrupt unconfirmed. Remote work may continue. Inspect session."
+                    }
+                } else {
+                    "Stopped local turn. Inspect the worktree and any external activity."
+                };
+                if result.is_none() {
+                    Progress::Cancelled(format!("Cancelled. {detail}"))
+                } else {
+                    Progress::Timeout(format!("Worker timed out after {seconds}s. {detail}"))
+                }
+            }
+            Some(Ok(outcome)) => match outcome {
+                Ok(change) => change,
+                Err(e) => Progress::Failed(format!(
+                    "{}: {}. Check `jobctl runs {}` before retrying.",
+                    self.backend.name(),
+                    e.to_string().lines().next().unwrap_or("worker failed"),
+                    self.task
+                )),
+            },
+        };
+        if self.usage.input.is_some() || self.usage.output.is_some() || self.usage.cost.is_some() {
+            let _ = self.record(&tx, Progress::Usage(self.usage)).await;
+        }
         if let Err(e) = self.record(&tx, change).await {
             eprintln!("task {} could not save result: {e:#}", self.task);
         }
@@ -312,7 +433,7 @@ impl Run {
             "daemon stopped during dispatch, delivery uncertain"
         );
         if self.phase == "queued" {
-            if self.session.is_empty() {
+            if self.session.is_empty() && !self.tree.try_exists()? {
                 git(
                     &self.repo,
                     &[
@@ -326,6 +447,25 @@ impl Run {
                 )
                 .await?;
             }
+            ensure!(
+                PathBuf::from(
+                    git(
+                        &self.tree,
+                        &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                    )
+                    .await?
+                )
+                .canonicalize()?
+                    == PathBuf::from(
+                        git(
+                            &self.repo,
+                            &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                        )
+                        .await?
+                    )
+                    .canonicalize()?,
+                "worktree repository changed"
+            );
             ensure!(
                 git(&self.tree, &["branch", "--show-current"]).await? == self.branch,
                 "worktree branch changed"

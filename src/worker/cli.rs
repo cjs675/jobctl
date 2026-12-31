@@ -3,30 +3,49 @@ use super::{Backend, Progress, Run};
 use crate::{MAX_BODY, daemon::Mailbox};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{io::Read, process::Stdio, time::Duration};
+use std::{io::Read, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    time::timeout,
 };
 
 const MAX_EVENT: u64 = 8 * 1024 * 1024;
 
 impl Run {
+    pub(super) async fn stop_child(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let Some(pid) = child.id() else { return };
+        // SAFETY: the unreaped child leads its own process group. Signal only that group.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGTERM);
+        }
+        if tokio::time::timeout(std::time::Duration::from_secs(1), child.wait())
+            .await
+            .is_err()
+        {
+            // Still unreaped, so the process group ID cannot have been recycled.
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGKILL);
+            }
+            let _ = child.kill().await;
+        }
+    }
+
     pub(super) async fn cli_turn(&mut self, tx: &Mailbox) -> Result<Progress> {
         // The previous process owned its stdout pipe. Re-dispatching would bill a second turn.
         ensure!(
             self.phase == "queued",
             "lost the CLI stream on restart, inspect the worktree"
         );
-        timeout(Duration::from_secs(3600), self.stream(tx))
-            .await
-            .context("worker exceeded one hour")?
+        self.stream(tx).await
     }
 
     fn invocation(&self) -> Result<(Command, String, Option<tempfile::NamedTempFile>)> {
         let mut cmd = Command::new(self.backend.name());
         cmd.current_dir(&self.tree)
+            .process_group(0)
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -151,6 +170,7 @@ impl Run {
         })?;
         let mut stdout = BufReader::new(child.stdout.take().context("missing stdout")?);
         let mut stdin = child.stdin.take().context("missing stdin")?;
+        self.child = Some(child);
         // Drain stdout concurrently. Large specifications may fill a pipe before initialization.
         let send = async move {
             stdin
@@ -186,6 +206,7 @@ impl Run {
                 }]
                 .as_str()
                 .context("missing CLI event type")?;
+                self.heartbeat(tx).await?;
                 match (self.backend, kind) {
                     (Backend::Pi | Backend::Omp, "session") => {
                         ensure!(!started, "unexpected second session");
@@ -260,6 +281,8 @@ impl Run {
                             self.identify(tx, &event["session_id"]).await?;
                         }
                         ensure!(event["session_id"] == self.session, "session ID changed");
+                        self.usage.capture(&event["usage"]);
+                        self.usage.cost = event["total_cost_usd"].as_f64().filter(|v| *v >= 0.);
                         response = reply.as_str().context("missing response")?.to_owned();
                         completed = true;
                     }
@@ -267,6 +290,7 @@ impl Run {
                         bail!("turn failed, check Codex login and model")
                     }
                     (Backend::Codex, "turn.completed") => {
+                        self.usage.capture(&event["usage"]);
                         ensure!(started && !completed, "unexpected completion event");
                         completed = true;
                     }
@@ -302,7 +326,13 @@ impl Run {
             Ok::<_, anyhow::Error>((completed, response))
         };
         let ((), (completed, mut response)) = tokio::try_join!(send, receive)?;
-        let status = child.wait().await?;
+        let status = self
+            .child
+            .as_mut()
+            .context("missing worker")?
+            .wait()
+            .await?;
+        self.child = None;
         ensure!(status.success(), "worker exited unsuccessfully ({status})");
         ensure!(completed, "worker exited without a completed turn");
         if let Some(file) = last_message {

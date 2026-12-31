@@ -1,4 +1,5 @@
 mod daemon;
+mod lifecycle;
 mod output;
 mod store;
 mod theme;
@@ -28,6 +29,9 @@ struct Cli {
     /// Require an existing daemon instead of starting one automatically
     #[arg(long, global = true)]
     no_start: bool,
+    /// Deduplicate an assignment or dispatch for this participant
+    #[arg(long, global = true)]
+    request_id: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -128,8 +132,17 @@ struct Scope {
     worker: Option<String>,
 }
 
-#[derive(clap::Args, Clone, Copy)]
+#[derive(clap::Args, Clone)]
 struct Limits {
+    /// Maximum seconds per turn, including worktree preparation
+    #[arg(long,env="JOBCTL_TIMEOUT",default_value_t=3600,value_parser=clap::value_parser!(u64).range(1..=604800))]
+    timeout: u64,
+    /// Mark turns idle after this many seconds without activity
+    #[arg(long,env="JOBCTL_STALL_AFTER",default_value_t=300,value_parser=clap::value_parser!(u32).range(1..))]
+    stall_after: u32,
+    /// Per-backend limits, e.g. codex=2,opencode=1
+    #[arg(long,env="JOBCTL_BACKEND_LIMITS",value_delimiter=',',value_parser=lifecycle::parse_limit)]
+    backend_limit: Vec<(worker::Backend, u32)>,
     /// Maximum simultaneous automatic worker turns across all projects
     #[arg(
         long, allow_negative_numbers = true, env = "JOBCTL_MAX_WORKERS",
@@ -147,6 +160,33 @@ struct Limits {
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
+    /// Show the task, current run and per-turn telemetry
+    Inspect { task: i64 },
+    /// Stream lifecycle metadata without prompts or model output
+    Logs {
+        task: i64,
+        #[arg(long)]
+        follow: bool,
+        #[arg(skip)]
+        after: i64,
+    },
+    /// Summarize worker turns by backend, project or model
+    Stats {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, value_enum, default_value = "backend")]
+        by: lifecycle::Group,
+    },
+    /// Cancel an automatic turn and keep the worktree
+    Cancel { task: i64 },
+    /// Explicitly replay a failed or cancelled turn (may incur charges)
+    Retry {
+        task: i64,
+        #[arg(long)]
+        confirm: bool,
+    },
+    #[command(skip)]
+    Once { key: String, command: Box<Command> },
     /// Open the live task board (default in a terminal)
     #[serde(skip)]
     Ui,
@@ -250,6 +290,7 @@ async fn run() -> Result<()> {
         command,
         json,
         no_start,
+        request_id,
     } = Cli::parse();
     let home = home
         .or_else(|| std::env::home_dir().map(|p| p.join(".jobctl")))
@@ -286,6 +327,29 @@ async fn run() -> Result<()> {
         } => read_markdown("--report", path)?,
         Command::Dispatch { options, .. } => options.resolve().await?,
         _ => {}
+    }
+    if let Some(key) = request_id {
+        ensure!(
+            matches!(command, Command::Assign(_) | Command::Dispatch { .. }),
+            "--request-id requires assign or dispatch"
+        );
+        command = Command::Once {
+            key,
+            command: Box::new(command),
+        };
+    }
+    if let Command::Logs {
+        task, follow: true, ..
+    } = command
+    {
+        return lifecycle::follow(
+            &home,
+            actor,
+            task,
+            !no_start,
+            json || !io::stdout().is_terminal(),
+        )
+        .await;
     }
     let label = output::label(&command);
     let reply = daemon::call(&home, Request { actor, command }, !no_start).await?;

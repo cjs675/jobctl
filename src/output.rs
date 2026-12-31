@@ -5,6 +5,10 @@ use serde_json::Value;
 
 pub fn label(command: &Command) -> &'static str {
     match command {
+        Command::Inspect { .. } => "Inspect",
+        Command::Stats { .. } => "Stats",
+        Command::Logs { .. } => "Logs",
+        Command::Cancel { .. } | Command::Retry { .. } => "Worker",
         Command::Board { .. } => "Tasks",
         Command::Runs { .. } => "Runs",
         Command::History { .. } => "History",
@@ -29,7 +33,32 @@ pub fn field(row: &Value, key: &str) -> String {
     }
 }
 
+pub fn log_line(row: &Value) -> String {
+    format!(
+        "{}  #{}  turn {}  {}  {}",
+        row["at_ms"],
+        row["task_id"],
+        row["attempt"],
+        field(row, "backend"),
+        field(row, "phase")
+    )
+}
+
 pub fn print(label: &str, reply: &Value, theme: Theme) {
+    if label == "Logs" {
+        for row in reply.as_array().unwrap() {
+            println!("{}", log_line(row))
+        }
+        return;
+    }
+    if matches!(label, "Stats" | "Inspect") {
+        println!("{}", serde_json::to_string_pretty(reply).unwrap());
+        return;
+    }
+    if label == "Worker" {
+        println!("#{}  {}", reply["task_id"], field(reply, "phase"));
+        return;
+    }
     let color =
         std::env::var_os("NO_COLOR").is_none() && std::env::var("TERM").as_deref() != Ok("dumb");
     let accent = |s: String| {

@@ -26,7 +26,7 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=5 => (),
+            1..=6 => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {
@@ -40,6 +40,19 @@ impl Store {
         }
         if version < 5 {
             db.execute_batch(include_str!("../migrations/005.sql"))?;
+        }
+        if version < 6 {
+            db.execute_batch(include_str!("../migrations/006.sql"))?;
+        }
+        db.execute_batch(
+            "CREATE TEMP TABLE backend_caps(backend TEXT PRIMARY KEY, slots INTEGER NOT NULL)",
+        )?;
+        for (name, count) in &limits.backend_limit {
+            db.execute(
+                "INSERT INTO backend_caps VALUES(?,?)",
+                params![name.name(), count],
+            )
+            .context("duplicate backend limit")?;
         }
         // Claims last only for this daemon. A restart must recover unfinished
         // turns before launching any queued prompts, even if the cap was lowered.
@@ -88,6 +101,10 @@ impl Store {
         label(actor)?;
         let db = &self.db;
         match command {
+            Inspect{task}=>self.inspect(*task),
+            Stats{project,by}=>crate::lifecycle::stats(db,project.as_deref(),*by),
+            Logs{task,after,..}=>crate::lifecycle::logs(db,*task,*after),
+            Cancel{task}=>self.cancel(actor,*task),
             Daemon { action: crate::DaemonAction::Stop } => {
                 let active: bool = db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM runs WHERE phase IN ('queued','preparing','watching'))",
@@ -186,13 +203,26 @@ impl Store {
             }
             _ => {
                 let tx = self.db.transaction()?;
-                let (result, enqueued) = apply(&tx, actor, command)?;
+                let (result,enqueued)=if let Once{key,command}=command {
+                    ensure!(matches!(**command,Assign(_)|Dispatch{..}),"invalid request");
+                    label(key)?;
+                    let data=serde_json::to_string(command)?;
+                    if let Some((saved,reply))=tx.query_row("SELECT command,reply FROM requests WHERE actor=? AND key=?", params![actor,key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+                        ensure!(saved==data,"request ID already used with different input");
+                        return Ok(serde_json::from_str(&reply)?)
+                    }
+                    let outcome=apply(&tx,actor,command)?;
+                    tx.execute("INSERT INTO requests VALUES(?,?,?,?)",params![actor,key,data,outcome.0.to_string()])?;
+                    outcome
+                }else{apply(&tx,actor,command)?};
                 if enqueued {
                     // Admission shares the transaction with the task, events and receipts.
                     let outstanding: u32 = tx.query_row(
                         "SELECT count(*) FROM runs WHERE phase IN ('queued','preparing','watching')",
                         [], |r| r.get(0))?;
-                    ensure!(outstanding <= self.limits.max_workers + self.limits.max_queue,
+                    let overflow:u32=tx.query_row(
+                        "SELECT coalesce(sum(max(0,n-slots)),0) FROM (SELECT count(*) n,slots FROM runs JOIN backend_caps USING(backend) WHERE phase IN ('queued','preparing','watching') GROUP BY backend)",[],|r|r.get(0))?;
+                    ensure!(overflow<=self.limits.max_queue && outstanding <= self.limits.max_workers + self.limits.max_queue,
                         "worker queue full. Check `jobctl daemon status` and retry when capacity frees up.");
                 }
                 tx.commit()?;
@@ -244,19 +274,20 @@ fn label(s: &str) -> Result<()> {
     Ok(())
 }
 
-fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
+pub(crate) fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
     // List projections contain nullable IDs and text. Use SQL column aliases as wire keys.
     let mut stmt = db.prepare(sql)?;
     let rows = stmt.query_map(args, row_json)?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
 }
 
-fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+pub(crate) fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut obj = serde_json::Map::new();
     for (i, name) in r.as_ref().column_names().enumerate() {
         let value = match r.get_ref(i)? {
             rusqlite::types::ValueRef::Null => Value::Null,
             rusqlite::types::ValueRef::Integer(id) => json!(id),
+            rusqlite::types::ValueRef::Real(n) => json!(n),
             _ => json!(r.get::<_, String>(i)?),
         };
         obj.insert(name.to_string(), value);
@@ -291,7 +322,7 @@ fn respond(
         .optional()?
         .context("Event unavailable. Check latest task.")?;
     let command = match (kind.as_str(), action) {
-        ("question" | "failed", Decision::Answer) => Command::Answer {
+        ("question" | "failed" | "cancelled", Decision::Answer) => Command::Answer {
             task,
             answer: message.into(),
         },
@@ -312,6 +343,13 @@ fn respond(
 
 fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
     use Command::*;
+    if let Retry { task, confirm } = c {
+        ensure!(
+            *confirm,
+            "review the worktree, then retry with --confirm (may duplicate paid work)"
+        );
+        return Ok((crate::lifecycle::retry(tx, actor, *task)?, true));
+    }
     let (id, kind, state, recipient, body) = if let Assign(assignment) | Launch { assignment, .. } =
         c
     {
@@ -457,6 +495,9 @@ mod tests {
         let mut store = Store::open(
             Path::new(":memory:"),
             Limits {
+                backend_limit: vec![],
+                timeout: 3600,
+                stall_after: 300,
                 max_workers: 4,
                 max_queue: 32,
             },

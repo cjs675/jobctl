@@ -91,6 +91,14 @@ assert "never push" in prompt and prompt not in args
 with Path(".prompts").open("a") as f:
     f.write(json.dumps(prompt) + "\n")
 
+if prompt.endswith("Hold once") and not resumed:
+    import signal
+    import time
+    def stop(signum, frame):
+        Path(".stopped").touch()
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+    time.sleep(90)
 if prompt.endswith("Malformed"):
     print("invalid event")
     sys.exit(0)
@@ -107,7 +115,7 @@ failed = prompt.endswith("Fail")
 if backend == "codex":
     emit(type="item.completed", item={"type": "agent_message", "text": reply})
     Path(option("--output-last-message")).write_text(reply)
-    emit(type="turn.failed" if failed else "turn.completed")
+    emit(type="turn.failed" if failed else "turn.completed", usage={"input_tokens":42,"output_tokens":5,"cached_input_tokens":7})
 elif backend == "agy":
     emit(event="result", result={"status": "ERROR" if failed else "SUCCESS",
                                  "response": reply, "conversation_id": session})

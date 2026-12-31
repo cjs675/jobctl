@@ -15,6 +15,16 @@ pub(super) fn parse_model(m: &str) -> Result<Value> {
 }
 
 impl Run {
+    pub(super) async fn interrupt(&self) -> Result<()> {
+        let data = self
+            .api(
+                &format!("/api/session/{}/interrupt", self.session),
+                Some(json!({})),
+            )
+            .await?;
+        ensure!(data != false, "interrupt rejected");
+        Ok(())
+    }
     pub(super) async fn opencode_turn(&mut self, tx: &Mailbox) -> Result<Progress> {
         if self.phase == "queued" {
             if self.session.is_empty() {
@@ -52,6 +62,7 @@ impl Run {
                 serde_json::to_vec(&payload)?.len() < 120_000,
                 "prompt exceeds local CLI argument limit"
             );
+            self.remote_sent = true;
             let response = self
                 .api(
                     &format!("/api/session/{}/prompt", self.session),
@@ -66,11 +77,20 @@ impl Run {
         }
         // Reads are safe to retry. Never resend a prompt on a transport error.
         let mut failures = 0;
+        let mut last = None;
         loop {
             let path = format!("/api/session/{}/message?order=desc&limit=100", self.session);
             match self.api(&path, None).await {
                 Ok(data) => {
                     failures = 0;
+                    let marker = (
+                        data[0]["id"].as_str().map(str::to_owned),
+                        data.as_array().map(Vec::len),
+                    );
+                    if last.as_ref() != Some(&marker) {
+                        self.heartbeat(tx).await?;
+                        last = Some(marker);
+                    }
                     if let Some(result) = completed(&data, &self.prompt_id)? {
                         return Ok(result);
                     }

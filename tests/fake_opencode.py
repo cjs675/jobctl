@@ -14,6 +14,10 @@ if route == "/api/session":
     assert body["model"] == {"providerID": "test", "id": "tiny"}
     Path(".session").touch(exist_ok=False)
     data = {"id": session, "location": body["location"]}
+elif route == f"/api/session/{session}/interrupt":
+    assert method == "POST"
+    Path(".interrupted").touch()
+    data = True
 elif route == f"/api/session/{session}/prompt":
     assert Path(".session").exists()
     with Path(".prompts").open("a") as out:

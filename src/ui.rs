@@ -763,7 +763,7 @@ impl App {
         }
         match self.event["kind"].as_str()? {
             "submitted" => Some("review"),
-            "question" | "failed" => Some("answer"),
+            "question" | "failed" | "cancelled" => Some("answer"),
             _ => None,
         }
     }

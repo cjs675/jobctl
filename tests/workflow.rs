@@ -19,7 +19,10 @@ fn cli(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_jobctl"));
     c.env("JOBCTL_HOME", home)
         .env_remove("JOBCTL_MAX_WORKERS")
-        .env_remove("JOBCTL_MAX_QUEUE");
+        .env_remove("JOBCTL_MAX_QUEUE")
+        .env_remove("JOBCTL_TIMEOUT")
+        .env_remove("JOBCTL_BACKEND_LIMITS")
+        .env_remove("JOBCTL_STALL_AFTER");
     c
 }
 
@@ -1172,4 +1175,138 @@ fn dashboard_stream_wakes_on_writes_and_reserves_request_capacity() {
     assert!(failure(h, &["inbox", "--wait", "30"]).contains("too many waiting clients"));
     assert_eq!(run(h, &["--as", "a", "start", "1"])["state"], "running");
     assert_eq!(run(h, &["daemon", "stop"])["status"], "stopped");
+}
+
+#[test]
+fn lifecycle_attempts_cancel_retry_and_stats() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start_with(h, &["--max-workers", "2", "--backend-limit", "codex=1"]);
+    let id = launch(h, "codex", "Hold once");
+    wait_phase(h, &id, "watching");
+    let second = launch(h, "codex", "Complete");
+    assert_eq!(run(h, &["runs", &second])[0]["phase"], "queued");
+    let other = launch(h, "claude", "Independent");
+    wait_phase(h, &other, "submitted");
+    assert!(failure(h, &["--as", "wrong", "cancel", &id]).contains("lead"));
+    run(h, &["cancel", &second]);
+    wait_phase(h, &second, "cancelled");
+    run(h, &["cancel", &id]);
+    wait_phase(h, &id, "cancelled");
+    assert!(failure(h, &["retry", &id]).contains("--confirm"));
+    run(h, &["retry", &id, "--confirm"]);
+    wait_phase(h, &id, "submitted");
+    run(h, &["revise", &id, "Cover refunds"]);
+    wait_phase(h, &id, "submitted");
+    let inspect = run(h, &["inspect", &id]);
+    assert_eq!(inspect["attempts"].as_array().unwrap().len(), 3);
+    assert_eq!(inspect["attempts"][0]["outcome"], "cancelled");
+    assert!(inspect["attempts"][1]["duration_ms"].is_number());
+    assert_eq!(inspect["attempts"][1]["input_tokens"], 42);
+    assert!(inspect["attempts"][1]["cost_usd"].is_null());
+    let logs = run(h, &["logs", &id]);
+    assert!(!logs.to_string().contains("private intermediate"));
+    assert!(
+        logs.as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["phase"] == "watching")
+    );
+    drop(server);
+    let _again = start(h);
+    let stats = run(h, &["stats", "--project", "demo", "--by", "backend"]);
+    let row = stats
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["backend"] == "codex")
+        .unwrap();
+    assert_eq!(row["attempts"], 4);
+    assert_eq!(row["cancelled"], 2);
+    assert_eq!(row["submitted"], 2);
+    assert_eq!(row["input_tokens"], 84);
+    run(h, &["retry", &second, "--confirm"]);
+    wait_phase(h, &second, "submitted");
+}
+
+#[test]
+fn lifecycle_cancel_opencode() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start_with(h, &["--stall-after", "1"]);
+    let tree = dispatch(h, "1", "Wait");
+    wait_phase(h, "1", "watching");
+    sleep(Duration::from_millis(1150));
+    assert_eq!(run(h, &["inspect", "1"])["stalled"], true);
+    run(h, &["cancel", "1"]);
+    wait_phase(h, "1", "cancelled");
+    assert!(tree.join(".interrupted").exists());
+}
+
+#[test]
+fn lifecycle_request_keys_are_atomic() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _s = start(h);
+    let args = ["assign", "demo", "worker", "Review", "--request-id", "one"];
+    assert_eq!(run(h, &args), run(h, &args));
+    assert!(
+        failure(
+            h,
+            &[
+                "assign",
+                "demo",
+                "worker",
+                "Different",
+                "--request-id",
+                "one"
+            ]
+        )
+        .contains("request")
+    );
+    let repo = h.join("repo");
+    let args = [
+        "dispatch",
+        "1",
+        "--repo",
+        repo.to_str().unwrap(),
+        "--model",
+        "test/tiny",
+        "--request-id",
+        "two",
+    ];
+    let first = run(h, &args);
+    wait_phase(h, "1", "submitted");
+    assert_eq!(run(h, &args), first);
+    assert_eq!(
+        run(h, &["inspect", "1"])["attempts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn lifecycle_timeout_frees_capacity() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _s = start_with(h, &["--max-workers", "1", "--timeout", "2"]);
+    let first = launch(h, "codex", "Hold once");
+    let second = launch(h, "codex", "Complete");
+    wait_phase(h, &first, "failed");
+    let tree = run(h, &["inspect", &first])["worktree"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(Path::new(&tree).join(".stopped").exists());
+    wait_phase(h, &second, "submitted");
+    assert_eq!(
+        run(h, &["inspect", &first])["attempts"][0]["outcome"],
+        "timeout"
+    );
 }

@@ -1,0 +1,137 @@
+use crate::{
+    Command, Request, daemon, output,
+    store::{Store, list, row_json},
+    worker::Backend,
+};
+use anyhow::{Context, Result, ensure};
+use clap::ValueEnum;
+use rusqlite::{Connection, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::Path;
+use tokio::io::AsyncReadExt;
+
+#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    Backend,
+    Project,
+    Model,
+}
+
+pub fn parse_limit(s: &str) -> Result<(Backend, u32), String> {
+    let (name, n) = s.split_once('=').ok_or("expected backend=limit")?;
+    let n = n
+        .parse()
+        .ok()
+        .filter(|n| (1..=128).contains(n))
+        .ok_or("expected limit 1–128")?;
+    Ok((Backend::from_str(name, false)?, n))
+}
+
+impl Store {
+    pub fn inspect(&self, task: i64) -> Result<Value> {
+        let mut data=self.db.query_row("SELECT t.id AS task_id,t.project,t.lead,t.worker,t.state,t.title,r.backend,r.model,r.phase,r.base,r.branch,r.repo,r.worktree,r.session,r.prompt_id,
+            a.cancel_requested,CASE WHEN r.phase IN ('preparing','watching') THEN (unixepoch('subsec')*1000-coalesce(a.activity_ms,r.updated_at*1000))>=? ELSE 0 END AS stalled
+            FROM tasks t LEFT JOIN runs r ON t.id=r.task_id LEFT JOIN attempts a USING(prompt_id) WHERE t.id=?",params![i64::from(self.limits.stall_after)*1000,task],row_json).context("task not found")?;
+        data["stalled"] = json!(data["stalled"] == 1);
+        data["attempts"]=list(&self.db,"SELECT * FROM (SELECT id,backend,model,input_event,queued_ms,started_ms,finished_ms,activity_ms,outcome,
+            max(0,started_ms-queued_ms) AS queue_ms,max(0,finished_ms-started_ms) AS duration_ms,input_tokens,cached_tokens,output_tokens,cost_usd
+            FROM attempts WHERE task_id=? ORDER BY id DESC LIMIT 100) ORDER BY id",[task])?;
+        Ok(data)
+    }
+
+    pub fn cancel(&mut self, actor: &str, task: i64) -> Result<Value> {
+        let tx = self.db.transaction()?;
+        let (lead,phase,prompt):(String,String,String)=tx.query_row(
+            "SELECT lead,phase,prompt_id FROM tasks JOIN runs ON tasks.id=runs.task_id WHERE tasks.id=? AND state='running' AND phase IN ('queued','preparing','watching')",
+            [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("no active worker for this task")?;
+        ensure!(actor == lead, "only the task lead can cancel");
+        tx.execute(
+            "UPDATE attempts SET cancel_requested=1 WHERE prompt_id=?",
+            [&prompt],
+        )?;
+        let state = if phase == "queued" {
+            tx.execute(
+                "UPDATE runs SET phase='cancelled',updated_at=unixepoch() WHERE task_id=?",
+                [task],
+            )?;
+            tx.execute("UPDATE tasks SET state='blocked' WHERE id=?", [task])?;
+            tx.execute("INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,'cancelled',?,?,'Cancelled before worker launch')",params![task,lead,lead])?;
+            "cancelled"
+        } else {
+            "cancelling"
+        };
+        tx.commit()?;
+        Ok(json!({"task_id":task,"phase":state}))
+    }
+}
+
+pub fn retry(tx: &Transaction, actor: &str, task: i64) -> Result<Value> {
+    let (lead,worker):(String,String)=tx.query_row(
+        "SELECT lead,worker FROM tasks t JOIN runs r ON t.id=r.task_id WHERE t.id=? AND state='blocked' AND phase IN ('failed','cancelled')
+        AND (SELECT kind FROM events WHERE task_id=t.id ORDER BY id DESC LIMIT 1) IN ('failed','cancelled')",
+        [task],|r|Ok((r.get(0)?,r.get(1)?))).context("only a failed or cancelled turn can be retried")?;
+    ensure!(actor == lead, "only the task lead can retry");
+    tx.execute("UPDATE tasks SET state='running' WHERE id=?", [task])?;
+    tx.execute("UPDATE runs SET phase='queued',prompt_id='msg_'||lower(hex(randomblob(16))),updated_at=unixepoch() WHERE task_id=?",[task])?;
+    tx.execute("INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,'retry',?,?,'Lead requested another attempt')",params![task,lead,worker])?;
+    Ok(json!({"task_id":task,"event_id":tx.last_insert_rowid(),"phase":"queued"}))
+}
+
+pub fn stats(db: &Connection, project: Option<&str>, by: Group) -> Result<Value> {
+    let group = match by {
+        Group::Project => "project",
+        Group::Backend => "backend",
+        Group::Model => "backend,model",
+    };
+    list(db,&format!("SELECT {group},count(*) attempts,count(*) FILTER(WHERE outcome='submitted') submitted,
+        count(*) FILTER(WHERE outcome='cancelled') cancelled,count(*) FILTER(WHERE outcome='blocked') blocked,
+        count(*) FILTER(WHERE outcome IN ('failed','timeout')) failed,count(*) FILTER(WHERE outcome='timeout') timeouts,
+        count(*) FILTER(WHERE outcome IS NULL) pending, count(DISTINCT a.input_event) FILTER(WHERE e.kind='revision') revisions,
+        round(avg(max(0,started_ms-queued_ms)),1) avg_queue_ms,round(avg(max(0,finished_ms-started_ms)),1) avg_duration_ms,
+        sum(input_tokens) input_tokens,sum(cached_tokens) cached_tokens,sum(output_tokens) output_tokens,sum(cost_usd) cost_usd,
+        count(input_tokens) metered_attempts,count(cost_usd) priced_attempts
+        FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN events e ON e.id=a.input_event
+        WHERE (?1 IS NULL OR t.project=?1) GROUP BY {group} ORDER BY {group}"),[project])
+}
+
+pub fn logs(db: &Connection, task: i64, after: i64) -> Result<Value> {
+    let _: i64 = db
+        .query_row("SELECT id FROM tasks WHERE id=?", [task], |r| r.get(0))
+        .context("task not found")?;
+    list(db,"SELECT l.id,l.at_ms,l.task_id,l.attempt,l.phase,a.backend,a.model,a.outcome
+        FROM turn_log l JOIN attempts a ON a.id=l.attempt WHERE l.task_id=? AND l.id>? ORDER BY l.id LIMIT 1000",params![task,after])
+}
+
+pub async fn follow(home: &Path, actor: String, task: i64, auto: bool, json: bool) -> Result<()> {
+    let mut stream = daemon::subscribe(home, &actor, auto).await?;
+    let mut after = 0;
+    loop {
+        let value = daemon::call(
+            home,
+            Request {
+                actor: actor.clone(),
+                command: Command::Logs {
+                    task,
+                    follow: false,
+                    after,
+                },
+            },
+            false,
+        )
+        .await?;
+        let rows = value.as_array().context("invalid logs")?;
+        for row in rows {
+            after = row["id"].as_i64().context("invalid log ID")?;
+            if json {
+                println!("{row}")
+            } else {
+                println!("{}", output::log_line(row))
+            }
+        }
+        if rows.len() < 1000 && stream.read(&mut [0; 128]).await? == 0 {
+            return Ok(());
+        }
+    }
+}

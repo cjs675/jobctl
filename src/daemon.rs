@@ -151,15 +151,22 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
     // The store actor owns the only writer. SQLite never blocks Tokio's event loop.
     let runtime = tokio::runtime::Handle::current();
     let weak = tx.downgrade();
-    let spawn_jobs = move |jobs: Vec<crate::worker::Run>| {
-        for job in jobs {
-            runtime.spawn(job.supervise(weak.clone()));
-        }
-    };
-    spawn_jobs(store.pending()?);
+    let initial = store.pending()?;
+    let deadline = store.limits.timeout;
+    let mut controls = std::collections::HashMap::new();
+    let spawn_jobs =
+        move |jobs: Vec<crate::worker::Run>,
+              controls: &mut std::collections::HashMap<i64, oneshot::Sender<()>>| {
+            for job in jobs {
+                let (cancel, rx) = oneshot::channel();
+                controls.insert(job.task, cancel);
+                runtime.spawn(job.supervise(weak.clone(), rx, deadline));
+            }
+        };
+    spawn_jobs(initial, &mut controls);
     let actor = std::thread::spawn(move || {
-        let refill = |store: &mut Store| match store.pending() {
-            Ok(jobs) => spawn_jobs(jobs),
+        let refill = |store: &mut Store, controls: &mut _| match store.pending() {
+            Ok(jobs) => spawn_jobs(jobs, controls),
             Err(e) => eprintln!("could not claim jobs: {e:#}"),
         };
         let mut stopping = false;
@@ -173,9 +180,18 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                     let before = store.db.total_changes();
                     let result = store.handle(&request).map_err(|e| format!("{e:#}"));
                     if result.is_ok()
+                        && let Command::Cancel { task } = request.command
+                        && let Some(cancel) = controls.remove(&task)
+                    {
+                        let _ = cancel.send(());
+                    }
+                    if result.is_ok()
                         && matches!(
                             request.command,
-                            Command::Dispatch { .. }
+                            Command::Retry { .. }
+                                | Command::Once { .. }
+                                | Command::Cancel { .. }
+                                | Command::Dispatch { .. }
                                 | Command::Launch { .. }
                                 | Command::Respond {
                                     action: crate::Decision::Answer | crate::Decision::Revise,
@@ -185,7 +201,7 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                                 | Command::Revise { .. }
                         )
                     {
-                        refill(&mut store);
+                        refill(&mut store, &mut controls);
                     }
                     if result.is_ok() && store.db.total_changes() != before {
                         updates.send_replace(());
@@ -204,7 +220,8 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                         .progress(task, &id, progress)
                         .map_err(|e| format!("{e:#}"));
                     if matches!(result, Ok(true)) {
-                        refill(&mut store);
+                        controls.remove(&task);
+                        refill(&mut store, &mut controls);
                     }
                     if result.is_ok() {
                         updates.send_replace(());
