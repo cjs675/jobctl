@@ -78,7 +78,7 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
         parse_model(m)?;
     }
     let suffix: String = tx.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0))?;
-    let name = format!("relay-{task}-{suffix}");
+    let name = format!("jobctl-{task}-{suffix}");
     let tree = repo
         .parent()
         .context("expected a repository below the filesystem root")?
@@ -241,7 +241,7 @@ impl Run {
                     ],
                 )
                 .await?;
-                let mut body = json!({"title":format!("Relay #{} · {}",self.task,self.branch),
+                let mut body = json!({"title":format!("jobctl #{} · {}",self.task,self.branch),
                     "location":{"directory":self.tree}});
                 if !self.model.is_empty() {
                     body["model"] = parse_model(&self.model)?;
@@ -275,7 +275,7 @@ impl Run {
             );
             let text = format!(
                 "You are the worker on task {}. Work only in this worktree on {}. \
-                Keep changes local, commit your work, never push or merge. Do not invoke Relay. \
+                Keep changes local, commit your work, never push or merge. Do not invoke jobctl. \
                 Report outcomes, checks, commit IDs and remaining risks in the final reply. \
                 If you need a decision or cannot complete the task start the final reply with BLOCKED: and state why.\n\n{}",
                 self.task, self.branch, self.input

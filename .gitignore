@@ -4,4 +4,4 @@
 *.db
 *.db-*
 *.sock
-.relay/
+.jobctl/

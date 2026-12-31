@@ -1,63 +1,72 @@
 # jobctl
-local, model-agnostic development orchestration.
 
-A local task inbox for a lead and multiple coding agents. Each participant uses the same CLI from their own terminal or worktree. Relay stores assignments, questions, answers, reports and review decisions in SQLite. No API key, model, embedding service or external index is required.
+Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in OpenCode sessions with separate Git worktrees.
 
-## Try a handoff
+## Start the daemon
 
-Build with a recent stable Rust toolchain on macOS or Linux. In one terminal, run the foreground daemon from this checkout.
+Build with recent stable Rust on macOS or Linux. SQLite and FTS5 are bundled. For automatic dispatch, put OpenCode on the daemon's PATH and configure its provider first. The manual workflow needs no model credentials.
 
 ```sh
 cargo build --locked
-./target/debug/relay serve
+./target/debug/jobctl serve
 ```
 
-In a second terminal in the same checkout, try this example. It assumes a fresh database. Use the returned task and event IDs when running against existing data.
+In another terminal in this checkout, run `export PATH="$PWD/target/debug:$PATH"`. Use the task and event IDs returned by the commands below. Examples assume a fresh database.
+
+## Dispatch to OpenCode
 
 ```sh
-export PATH="$PWD/target/debug:$PATH"
-relay assign lighter opencode-a "Investigate wallet cache invalidation"
-relay --as opencode-a inbox
-relay --as opencode-a start 1
-relay --as opencode-a ask 1 "Which cache should I trace?"
-relay inbox
-relay answer 1 "Trace the spot balance cache"
-relay --as opencode-a submit 1 "Reproduced stale balances after a refresh"
-relay history 1
-relay read 5
-relay ack 5
-relay approve 1 "Reproduction confirmed"
-relay recall lighter "stale balances"
-relay board lighter
+jobctl assign lighter opencode-a "Investigate wallet cache invalidation" --spec SPEC.md
+jobctl dispatch 1 --repo ../lighter
+jobctl runs 1
+jobctl inbox --wait 300
+jobctl history 1
 ```
 
-Use `assign ... --spec SPEC.md` and `submit ... --report MERGE-REPORT.md` to attach UTF-8 documents. Relay copies the text from the client's working directory into the event. Each message, including its attachment and summary, can use up to 256 KiB. Removing a worktree leaves its submitted reports available.
+- Omit `--spec` to use the title alone. The client copies the UTF-8 specification into the assignment.
+- Only the lead can dispatch an assigned task. The client resolves the repository and pins its current HEAD. Uncommitted files stay in the original checkout. The daemon provisions a sibling worktree and a unique `exp/jobctl-*` branch. Both survive review.
+- Dispatch queues work immediately. It uses the default OpenCode model unless you supply `--model provider/model`. **Dispatch, answers to worker questions and revision requests can consume model credits.** Polling and local search use no inference.
+- `jobctl runs` shows the branch, path, base commit, session ID and phase. A worker whose final reply begins with `BLOCKED:` sends a question. Use `jobctl answer 1 "Trace the spot balance cache"` to continue that session.
+- A complete reply becomes a submission. Inspect the worktree and independently verify the changes. Use `jobctl revise 1 "Add regression coverage"` to continue the session or `jobctl approve 1 "Verified locally"` to record acceptance. Approval leaves Git unchanged.
+- The daemon uses the installed `opencode api` command and OpenCode 2.7 message schema. It checks replies every five seconds, matches the originating prompt ID and stores only final text. The latest 100 messages must include the prompt. OpenCode controls permissions. Check its session for pending tool approvals if progress stops.
+- Restarting the daemon resumes monitoring acknowledged prompts. A crash during preparation, uncertain delivery, failed run or repeated API error creates a failure event and blocks the task. Check the existing session before taking over manually with `answer` or assigning a replacement. Failed sessions receive no automatic retries. Stopping jobctl does not cancel an OpenCode session.
+
+## Manual handoff
+
+Use this workflow instead of dispatch for any worker that can invoke the CLI.
+
+```sh
+jobctl assign lighter worker-b "Reproduce the wallet issue"
+jobctl --as worker-b inbox
+jobctl --as worker-b start 1
+jobctl --as worker-b ask 1 "Which cache should I trace?"
+jobctl answer 1 "Trace the spot balance cache"
+jobctl --as worker-b submit 1 "Reproduced stale balances after refresh"
+jobctl history 1
+jobctl read 5
+jobctl ack 5
+jobctl approve 1 "Reproduction confirmed"
+jobctl recall lighter "stale balances"
+jobctl board lighter
+```
+
+Use `submit ... --report MERGE-REPORT.md` to include the report text. Messages can contain up to 256 KiB including attachments. OpenCode prompts must also fit a 120,000-byte JSON argument limit.
 
 ## Delivery and recall
 
 - The default participant is `codex`. Whoever assigns a task becomes its lead. Each task has one worker. Choose distinct labels for concurrent workers.
-- Each transition sends the other participant an event. `inbox` returns up to 50 unread events, oldest first. `read EVENT` retrieves the full message. `ack EVENT` marks it read and preserves history.
-- After acknowledging pending events, use `relay inbox --wait 300` to wait up to five minutes for a message. An empty timeout returns `[]`. Waiting uses a local socket and consumes no model credits.
-- `board [PROJECT]` shows the 100 latest tasks. `history TASK` lists event previews. `recall PROJECT "words"` finds up to five ranked snippets from messages containing all search terms, with event IDs for inspection. Results may include unverified or outdated claims.
+- `inbox` returns up to 50 unread events, oldest first. `read EVENT` retrieves the full message. `ack EVENT` marks it read and preserves history.
+- After acknowledging pending events, use `jobctl inbox --wait 300` to wait up to five minutes for a message. An empty timeout returns `[]`. A waiting client can react immediately. An idle Codex conversation still needs a new turn to read the inbox.
+- `board [PROJECT]` shows the 100 latest tasks. `history TASK` lists event previews. `recall PROJECT "words"` finds up to five ranked snippets from messages containing all search terms. Check the cited events for outdated or unverified claims.
 - If a connection drops during a write, inspect the board or history before retrying. Assignments have no deduplication key.
-
-```text
-assign → assigned → start → running → submit → submitted → approve → approved
-                              │                    │
-                              ask                  revise → running
-                              ↓
-                            blocked → answer → running
-```
 
 ## Local architecture
 
-One foreground process owns a private Unix socket and a bounded Tokio mailbox. A dedicated store actor serializes SQLite operations. A state change and its corresponding event commit together. An FTS5 trigger indexes the event in that transaction. Waiting clients recheck their inbox after a commit. The durable event log and read receipts survive daemon restarts.
+One foreground process owns a private Unix socket and a bounded Tokio mailbox. A dedicated store actor serializes SQLite operations. A state change and its corresponding event commit together. An FTS5 trigger indexes the event in that transaction. Waiting clients recheck their inbox after a commit. The event log and read receipts survive daemon restarts.
 
-The default directory is `~/.relay`. To isolate a project or demo, set `RELAY_HOME` to the same private directory in every terminal. Relay creates missing directories with mode 700. Use a short local path to fit the OS socket path limit. Stop with Ctrl-C.
+State lives in `~/.jobctl`. To isolate a project, set `JOBCTL_HOME` to the same private directory in every terminal. jobctl creates missing directories with mode 700. Use a short local path to fit the OS socket path limit. Stop with Ctrl-C.
 
-Run only with trusted local participants. Anyone with socket access can choose any participant label and read all projects. Store no credentials in messages. The database holds plaintext.
-
-This version coordinates agents that invoke the CLI. It does not launch OpenCode, wake an idle Codex session, execute Git commands or verify work automatically. Approval records a review decision only.
+Use only trusted participants and repositories. Anyone with socket access can choose any participant label, read all projects and initiate local work. A worktree separates edits but offers no sandbox. The worker receives instructions to commit locally and avoid pushes or merges. Store no credentials in messages. The database holds plaintext and dispatch passes prompts to OpenCode as command arguments.
 
 ## Development
 
@@ -67,4 +76,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Integration tests start real daemons in temporary directories and require permission to bind local Unix sockets.
+Tests use temporary Unix sockets and Git worktrees with an offline Python 3 fixture in place of OpenCode. They need no external model.

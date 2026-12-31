@@ -44,9 +44,9 @@ async fn send(stream: &mut UnixStream, data: Vec<u8>) -> Result<()> {
 }
 
 pub async fn call(home: &Path, request: Request) -> Result<Value> {
-    let mut stream = UnixStream::connect(home.join("relay.sock"))
+    let mut stream = UnixStream::connect(home.join("jobctl.sock"))
         .await
-        .context("cannot reach Relay, start 'relay serve' with the same RELAY_HOME")?;
+        .context("cannot reach jobctl, start 'jobctl serve' with the same JOBCTL_HOME")?;
     let wait = match request.command {
         Command::Inbox { wait } => wait,
         _ => 0,
@@ -68,16 +68,16 @@ pub async fn serve(home: &Path) -> Result<()> {
     let meta = home.symlink_metadata()?;
     ensure!(
         meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
-        "RELAY_HOME must be a private directory (mode 700)"
+        "JOBCTL_HOME must be a private directory (mode 700)"
     );
     let lock = fs::File::options()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(home.join("relay.lock"))?;
+        .open(home.join("jobctl.lock"))?;
     lock.try_lock()
-        .context("Relay is already running in this directory")?;
-    let socket = home.join("relay.sock");
+        .context("jobctl is already running in this directory")?;
+    let socket = home.join("jobctl.sock");
     if let Ok(meta) = socket.symlink_metadata() {
         ensure!(
             meta.file_type().is_socket(),
@@ -85,7 +85,7 @@ pub async fn serve(home: &Path) -> Result<()> {
         );
         fs::remove_file(&socket)?;
     }
-    let mut store = Store::open(&home.join("relay.db"))?;
+    let mut store = Store::open(&home.join("jobctl.db"))?;
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
     let (tx, mut rx) = mpsc::channel::<Envelope>(64);
@@ -146,7 +146,7 @@ pub async fn serve(home: &Path) -> Result<()> {
             }
         }
     });
-    eprintln!("Relay listening on {}", socket.display());
+    eprintln!("jobctl listening on {}", socket.display());
     let mut clients = tokio::task::JoinSet::new();
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);

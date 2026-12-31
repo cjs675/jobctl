@@ -10,13 +10,10 @@ use std::{fs, path::PathBuf};
 const MAX_BODY: usize = 256 * 1024;
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "Local development task inbox and searchable handoffs"
-)]
+#[command(version, about = "Local, model-agnostic development orchestration")]
 struct Cli {
-    /// Private state directory (default ~/.relay)
-    #[arg(long, env = "RELAY_HOME", global = true)]
+    /// Private state directory (default ~/.jobctl)
+    #[arg(long, env = "JOBCTL_HOME", global = true)]
     home: Option<PathBuf>,
     /// Participant label, e.g. codex or opencode-a
     #[arg(long = "as", global = true, default_value = "codex")]
@@ -107,8 +104,8 @@ async fn main() -> Result<()> {
         mut command,
     } = Cli::parse();
     let home = home
-        .or_else(|| std::env::home_dir().map(|p| p.join(".relay")))
-        .context("set RELAY_HOME")?;
+        .or_else(|| std::env::home_dir().map(|p| p.join(".jobctl")))
+        .context("set JOBCTL_HOME")?;
     if matches!(command, Command::Serve) {
         return daemon::serve(&home).await;
     }

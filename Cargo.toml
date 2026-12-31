@@ -1,7 +1,10 @@
 [package]
-name = "relay"
+name = "jobctl"
 version = "0.1.0"
 edition = "2024"
+description = "Local, model-agnostic development orchestration"
+repository = "https://github.com/cjs675/jobctl"
+publish = false
 
 [dependencies]
 anyhow = "1"

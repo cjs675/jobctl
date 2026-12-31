@@ -16,8 +16,8 @@ impl Drop for Server {
 }
 
 fn cli(home: &Path) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_relay"));
-    c.env("RELAY_HOME", home);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_jobctl"));
+    c.env("JOBCTL_HOME", home);
     c
 }
 
@@ -29,7 +29,7 @@ fn start(home: &Path) -> Server {
     let mut server = Server(cmd.arg("serve").spawn().unwrap());
     for _ in 0..150 {
         assert!(server.0.try_wait().unwrap().is_none(), "daemon exited");
-        if home.join("relay.sock").exists()
+        if home.join("jobctl.sock").exists()
             && cli(home).arg("board").output().unwrap().status.success()
         {
             return server;
