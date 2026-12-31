@@ -19,6 +19,18 @@ python3 .github/scripts/test_terminal.py target/debug/jobctl
 
 Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. The terminal test opens the dashboard in a pseudo-terminal and checks model picker cancellation, the command palette, shortcut help, **q** and double **Ctrl+C**. These tests need no external model.
 
+## Query performance
+
+Rust CI runs `sqlite_query_budgets` as part of the offline suite. To see the counts locally, run this from the repository root.
+
+```sh
+cargo test --locked --bin jobctl sqlite_query_budgets -- --show-output
+```
+
+The test loads 10,000 synthetic tasks, 40,000 acknowledged messages and 20,000 worker log entries into an in-memory database. It checks the results and approximate SQLite instruction counts for the board, task history, telemetry resume, empty inbox, dashboard snapshot and all-time stats. Counting instructions keeps the pass threshold independent of runner speed. This measures database work only. It excludes disk latency, socket traffic and terminal rendering.
+
+If a request exceeds its budget, inspect its query plan and indexes first. After an intentional query or bundled SQLite change, compare counts on the same fixture and explain any budget increase in the pull request.
+
 ## Prepare a release
 
 1. Check that the version in `Cargo.toml` and `Cargo.lock` is ready and the corresponding `vX.Y.Z` tag is unused.

@@ -506,9 +506,8 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn workspace_scopes_before_limits_and_keeps_cli_views_global() {
-        let mut store = Store::open(
+    fn test_store() -> Store {
+        Store::open(
             Path::new(":memory:"),
             Limits {
                 backend_limit: vec![],
@@ -518,7 +517,115 @@ mod tests {
                 max_queue: 32,
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn sqlite_query_budgets() -> Result<()> {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut store = test_store();
+        // One completed turn per task, with every message acknowledged. Keep the
+        // normal indexes, full-text and timeline triggers active during setup.
+        store.db.execute_batch("
+            BEGIN;
+            WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<10000)
+            INSERT INTO tasks(id,project,lead,worker,title,state)
+              SELECT n,'p'||(n%20),'lead','w'||(n%3),'task '||n,'approved' FROM ids;
+            INSERT INTO events(task_id,kind,sender,recipient,body)
+              SELECT id,'assigned',lead,worker,title FROM tasks ORDER BY id;
+            INSERT INTO events(task_id,kind,sender,recipient,body)
+              SELECT id,'started',worker,lead,'Working' FROM tasks;
+            INSERT INTO events(task_id,kind,sender,recipient,body)
+              SELECT id,'submitted',worker,lead,'Tests passed' FROM tasks;
+            INSERT INTO events(task_id,kind,sender,recipient,body)
+              SELECT id,'approved',lead,worker,'Reviewed' FROM tasks;
+            INSERT INTO receipts SELECT id FROM events;
+            INSERT INTO attempts(task_id,prompt_id,input_event,backend,model,queued_ms,started_ms,finished_ms,outcome)
+              SELECT id,'prompt-'||id,id,'codex','test',1000,2000,3000,'submitted' FROM tasks;
+            INSERT INTO turn_log(task_id,attempt,phase,at_ms)
+              SELECT task_id,id,'first_response',2300 FROM attempts;
+            INSERT INTO turn_log(task_id,attempt,phase,at_ms)
+              SELECT task_id,id,'tool_completed',2400 FROM attempts;
+            COMMIT;
+        ")?;
+
+        // Count small batches of SQLite VM operations across all statements in
+        // each real store request. Runner load does not affect the budget.
+        let mut check = |name: &str, command, budget| -> Result<Value> {
+            let steps = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&steps);
+            // Interrupt runaway queries here, before a lost index can stall CI.
+            store.db.progress_handler(
+                10,
+                Some(move || counter.fetch_add(10, Ordering::Relaxed) >= budget),
+            )?;
+            let result = store.handle(&Request {
+                actor: "lead".into(),
+                command,
+            });
+            let used = steps.load(Ordering::Relaxed);
+            println!("{name}: ~{used} SQLite VM steps (budget {budget})");
+            ensure!(
+                used > 0 && used <= budget,
+                "{name}: measured {used} SQLite VM steps, budget {budget}. Check the query plan and indexes."
+            );
+            result
+        };
+
+        // These reads should only visit a bounded window, even with old data.
+        let board = check("board", Command::Board { project: None }, 2_000)?;
+        assert_eq!(board.as_array().unwrap().len(), 100);
+        assert_eq!(board[0]["task_id"], 10_000);
+        let history = check("history", Command::History { task: 1 }, 200)?;
+        assert_eq!(history.as_array().unwrap().len(), 4);
+        // Resume ten entries before the end of 40k task events and 20k turn logs.
+        let events = check(
+            "events",
+            Command::Events {
+                project: None,
+                after: 59_990,
+                follow: false,
+            },
+            1_500,
+        )?;
+        assert_eq!(events.as_array().unwrap().len(), 10);
+        assert_eq!(events[0]["id"], 59_991);
+
+        // These currently scan historical rows. Allow headroom for plan changes,
+        // but catch an extra full pass or a join that becomes quadratic.
+        let inbox = check("empty inbox", Command::Inbox { wait: 0 }, 400_000)?;
+        assert_eq!(inbox, json!([]));
+        let workspace = check(
+            "workspace",
+            Command::Workspace {
+                scope: Scope::default(),
+                tab: 0,
+            },
+            900_000,
+        )?;
+        assert_eq!(workspace["rows"], board);
+        assert_eq!(workspace["groups"].as_array().unwrap().len(), 60);
+        let stats = check(
+            "stats",
+            Command::Stats {
+                project: None,
+                week: false,
+                by: crate::lifecycle::Group::Backend,
+            },
+            3_600_000,
+        )?;
+        assert_eq!(stats[0]["approved"], 10_000);
+        assert_eq!(stats[0]["observed_tools"], 10_000);
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_scopes_before_limits_and_keeps_cli_views_global() {
+        let mut store = test_store();
         store.db.execute_batch("
             WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<105)
             INSERT INTO tasks(id,project,lead,worker,title,state)
