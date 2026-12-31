@@ -4,7 +4,7 @@ description: "Find a quiet worker, stop a turn, recover safely and measure the w
 ---
 
 <Note>
-  These features require the v0.4 development build on main. Before upgrading an existing home, finish active work, stop the old daemon and back up the entire directory. The first start migrates SQLite to schema 8. Older binaries cannot open that database. Use a separate private `JOBCTL_HOME` to try the build alongside v0.3.
+  These features require the v0.4 development build on main. Before upgrading an existing home, finish active work, stop the old daemon and back up the entire directory. The first start migrates SQLite to schema 9. Older binaries cannot open that database. Use a separate private `JOBCTL_HOME` to try the build alongside v0.3.
 </Note>
 
 ## Find out what happened

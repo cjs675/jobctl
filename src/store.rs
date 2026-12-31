@@ -26,7 +26,7 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=8 => (),
+            1..=9 => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {
@@ -49,6 +49,9 @@ impl Store {
         }
         if version < 8 {
             db.execute_batch(include_str!("../migrations/008.sql"))?;
+        }
+        if version < 9 {
+            db.execute_batch(include_str!("../migrations/009.sql"))?;
         }
         db.execute_batch(
             "CREATE TEMP TABLE backend_caps(backend TEXT PRIMARY KEY, slots INTEGER NOT NULL)",
@@ -166,10 +169,7 @@ impl Store {
             Inbox { .. } => inbox(db, actor, &Scope::default()),
             Workspace { scope, tab } => {
                 let groups = list(db,
-                    "SELECT project,worker,sum(state!='approved') AS open,
-                            sum(state='running') AS running,sum(state='blocked') AS blocked,
-                            sum(state='submitted') AS submitted
-                     FROM tasks GROUP BY project,worker ORDER BY project,worker", [])?;
+                    "SELECT * FROM workspace_counts ORDER BY project,worker", [])?;
                 let unread = inbox(db, actor, scope)?;
                 let count = unread.as_array().context("invalid inbox response")?.len();
                 let rows = match tab {
@@ -274,10 +274,10 @@ fn inbox(db: &Connection, actor: &str, scope: &Scope) -> Result<Value> {
         db,
         "SELECT e.id AS event_id,task_id,project,title,kind,sender,
                 substr(body,1,240) AS preview,created_at
-         FROM events e JOIN tasks t ON t.id=e.task_id
-         WHERE recipient=?1 AND NOT EXISTS (SELECT 1 FROM receipts WHERE event_id=e.id)
+         FROM unread u JOIN events e ON e.id=u.event_id JOIN tasks t ON t.id=e.task_id
+         WHERE u.recipient=?1
            AND (?2 IS NULL OR project=?2) AND (?3 IS NULL OR worker=?3)
-         ORDER BY e.id LIMIT 50",
+         ORDER BY u.event_id LIMIT 50",
         params![actor, scope.project, scope.worker],
     )
 }
@@ -506,18 +506,18 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
 mod tests {
     use super::*;
 
+    fn test_limits() -> Limits {
+        Limits {
+            backend_limit: vec![],
+            timeout: 3600,
+            stall_after: 300,
+            max_workers: 4,
+            max_queue: 32,
+        }
+    }
+
     fn test_store() -> Store {
-        Store::open(
-            Path::new(":memory:"),
-            Limits {
-                backend_limit: vec![],
-                timeout: 3600,
-                stall_after: 300,
-                max_workers: 4,
-                max_queue: 32,
-            },
-        )
-        .unwrap()
+        Store::open(Path::new(":memory:"), test_limits()).unwrap()
     }
 
     #[test]
@@ -595,9 +595,34 @@ mod tests {
         assert_eq!(events.as_array().unwrap().len(), 10);
         assert_eq!(events[0]["id"], 59_991);
 
-        // These currently scan historical rows. Allow headroom for plan changes,
-        // but catch an extra full pass or a join that becomes quadratic.
-        let inbox = check("empty inbox", Command::Inbox { wait: 0 }, 400_000)?;
+        let quiet = check(
+            "quiet project",
+            Command::Events {
+                project: Some("quiet".into()),
+                after: 0,
+                follow: false,
+            },
+            200,
+        )?;
+        assert_eq!(quiet, json!([]));
+        let scoped = check(
+            "project events",
+            Command::Events {
+                project: Some("p1".into()),
+                after: 59_900,
+                follow: false,
+            },
+            700,
+        )?;
+        assert_eq!(scoped.as_array().unwrap().len(), 5);
+        assert!(
+            scoped
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["project"] == "p1")
+        );
+        let inbox = check("empty inbox", Command::Inbox { wait: 0 }, 200)?;
         assert_eq!(inbox, json!([]));
         let workspace = check(
             "workspace",
@@ -605,7 +630,7 @@ mod tests {
                 scope: Scope::default(),
                 tab: 0,
             },
-            900_000,
+            6_000,
         )?;
         assert_eq!(workspace["rows"], board);
         assert_eq!(workspace["groups"].as_array().unwrap().len(), 60);
@@ -620,6 +645,60 @@ mod tests {
         )?;
         assert_eq!(stats[0]["approved"], 10_000);
         assert_eq!(stats[0]["observed_tools"], 10_000);
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_backfills_workspace_and_unread_events() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("jobctl.db");
+        let db = Connection::open(&path)?;
+        for script in [
+            include_str!("../migrations/001.sql"),
+            include_str!("../migrations/002.sql"),
+            include_str!("../migrations/003.sql"),
+            include_str!("../migrations/004.sql"),
+            include_str!("../migrations/005.sql"),
+            include_str!("../migrations/006.sql"),
+            include_str!("../migrations/007.sql"),
+            include_str!("../migrations/008.sql"),
+        ] {
+            db.execute_batch(script)?;
+        }
+        db.execute_batch("INSERT INTO tasks VALUES(1,'demo','lead','worker','a','running');
+            INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(1,'started','worker','lead','one'),(1,'question','worker','lead','two');
+            INSERT INTO receipts VALUES(1);")?;
+        drop(db);
+        let mut store = Store::open(&path, test_limits())?;
+        let snapshot = Request {
+            actor: "lead".into(),
+            command: Command::Workspace {
+                tab: 1,
+                scope: Scope::default(),
+            },
+        };
+        let first = store.handle(&snapshot)?;
+        assert_eq!(first["rows"][0]["event_id"], 2);
+        assert_eq!(first["unread"], 1);
+        assert_eq!(first["groups"][0]["running"], 1);
+        assert_eq!(
+            crate::lifecycle::events(&store.db, Some("demo"), 0)?
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        store.db.execute_batch(
+            "BEGIN; UPDATE tasks SET state='blocked'; INSERT INTO receipts VALUES(2); ROLLBACK;",
+        )?;
+        assert_eq!(store.handle(&snapshot)?, first);
+        store
+            .db
+            .execute_batch("UPDATE tasks SET state='approved'; INSERT INTO receipts VALUES(2);")?;
+        let last = store.handle(&snapshot)?;
+        assert_eq!(last["unread"], 0);
+        assert_eq!(last["groups"][0]["open"], 0);
+        assert_eq!(last["groups"][0]["running"], 0);
         Ok(())
     }
 

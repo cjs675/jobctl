@@ -1444,7 +1444,7 @@ fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let report = run(h, &["doctor", "--repo", path]);
     assert_eq!(report["workers"]["codex"]["limit"], 2);
     assert_eq!(report["workers"]["codex"]["available"], true);
-    assert_eq!(report["schema"], 8);
+    assert_eq!(report["schema"], 9);
     assert_eq!(report["repository"]["branch"], "main");
     run(
         h,

@@ -67,14 +67,14 @@ Dashboard ─┘                              └── Worker CLIs + Git
 
 The [Ratatui dashboard](src/ui.rs) and CLI share a local [Tokio daemon](src/daemon.rs). The [store](src/store.rs) updates task state, history and full-text search in one transaction. Data lives in `~/.jobctl` by default.
 
-[CI checks query performance](docs/development.md#query-performance) against 10,000 tasks and 60,000 timeline entries.
+The development build keeps unread deliveries, per-worker counts and project timelines indexed. [CI checks query performance](docs/development.md#query-performance) against 10,000 tasks and 60,000 timeline entries.
 
 ## Development preview
 
 [**v0.3.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. **v0.4 on `main`** adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), and [integration checks across approved branches](docs/review.md#combine-parallel-branches).
 
 > [!WARNING]
-> Use a separate `JOBCTL_HOME` to try v0.4. Before upgrading an existing home, finish active work, stop the daemon and back up the entire directory. The first start migrates the database to schema 8. Older versions cannot reopen it.
+> Use a separate `JOBCTL_HOME` to try v0.4. Before upgrading an existing home, finish active work, stop the daemon and back up the entire directory. The first start migrates the database to schema 9. Older versions cannot reopen it.
 
 ---
 

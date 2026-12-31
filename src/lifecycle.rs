@@ -132,17 +132,25 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> R
 pub fn events(db: &Connection, project: Option<&str>, after: i64) -> Result<Value> {
     // Only terminal rows expose final usage and outcomes. Replaying an earlier
     // signal must never attribute future measurements to that signal.
-    list(db, "SELECT 1 version,x.id,t.id task_id,t.project,x.event_id,l.attempt,
+    let filter = if project.is_some() {
+        "AND x.project=?2"
+    } else {
+        ""
+    };
+    let sql = format!("SELECT 1 version,x.id,coalesce(e.task_id,l.task_id) task_id,x.project,x.event_id,l.attempt,
         coalesce(l.at_ms,CAST(round(unixepoch(e.created_at,'subsec')*1000) AS INTEGER)) at_ms,
         coalesce('task.'||e.kind,'turn.'||l.phase) kind,a.backend,a.model,
         CASE WHEN l.phase IN ('first_response','tool_completed') THEN max(0,l.at_ms-a.started_ms) END elapsed_ms,
         f.outcome,max(0,f.started_ms-f.queued_ms) queue_ms,max(0,f.finished_ms-f.started_ms) duration_ms,
         f.input_tokens,f.cached_tokens,f.output_tokens,f.cost_usd
         FROM timeline x LEFT JOIN events e ON e.id=x.event_id LEFT JOIN turn_log l ON l.id=x.log_id
-        JOIN tasks t ON t.id=coalesce(e.task_id,l.task_id)
         LEFT JOIN attempts a ON a.id=l.attempt
         LEFT JOIN attempts f ON f.id=l.attempt AND l.phase IN ('submitted','blocked','failed','cancelled')
-        WHERE x.id>?1 AND (?2 IS NULL OR t.project=?2) ORDER BY x.id LIMIT 1000",params![after,project])
+        WHERE x.id>?1 {filter} ORDER BY x.id LIMIT 1000");
+    match project {
+        Some(name) => list(db, &sql, params![after, name]),
+        None => list(db, &sql, [after]),
+    }
 }
 
 pub fn logs(db: &Connection, task: i64, after: i64) -> Result<Value> {
