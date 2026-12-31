@@ -6,7 +6,8 @@ on:
     paths: &paths
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'
-      - '.github/scripts/*.py'
+      - '.github/scripts/*'
+      - 'packaging/**'
       - 'Cargo.*'
       - 'rust-toolchain*'
       - '.cargo/**'
@@ -22,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: Build and verify release archives without creating a release
+        description: Build and verify archives and Linux packages without creating a release
         type: boolean
         default: false
   workflow_call:
@@ -71,11 +72,16 @@ jobs:
         run: |
           cargo +stable build --release --frozen
           python3 .github/scripts/package.py
+      - name: Build and install native Linux packages
+        if: inputs.package && runner.os == 'Linux'
+        run: |
+          bash packaging/linux.sh target/dist/jobctl-*.tar.gz
+          bash .github/scripts/test_packages.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.package
         with:
           name: jobctl-${{ matrix.os }}
-          path: target/dist/*.tar.gz
+          path: target/dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

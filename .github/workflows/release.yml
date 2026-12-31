@@ -29,7 +29,7 @@ jobs:
           pattern: jobctl-*
           merge-multiple: true
           path: dist
-      - name: Verify archive set and create draft
+      - name: Verify package set and create draft
         working-directory: dist
         shell: bash
         env:
@@ -45,6 +45,15 @@ jobs:
           tag=${BASH_REMATCH[1]}
           for target in linux-x86_64 linux-arm64 macos-x86_64 macos-arm64; do
             test -s "jobctl-$tag-$target.tar.gz"
+          done
+          version=${tag#v}
+          files+=(
+            "jobctl_${version}-1_amd64.deb" "jobctl_${version}-1_arm64.deb"
+            "jobctl-$version-1.x86_64.rpm" "jobctl-$version-1.aarch64.rpm"
+            "jobctl-$version-1-x86_64.pkg.tar.zst"
+          )
+          for file in "${files[@]}"; do
+            test -s "$file"
           done
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
           if grep -Fxq "refs/tags/$tag" <<< "$refs" || gh release view "$tag" >/dev/null 2>&1; then

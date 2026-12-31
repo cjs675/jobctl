@@ -1,0 +1,26 @@
+name: jobctl
+arch: ${JOBCTL_ARCH}
+platform: linux
+section: utils
+version: ${JOBCTL_VERSION}
+release: 1
+maintainer: jobctl maintainers <cjs675@users.noreply.github.com>
+homepage: https://github.com/cjs675/jobctl
+description: Coordinate coding agents and Git worktrees from one terminal
+license: GPL-3.0-only
+contents:
+  - src: jobctl
+    dst: /usr/bin/jobctl
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/licenses/jobctl/LICENSE
+    file_info:
+      mode: 0644
+overrides:
+  deb:
+    depends: [git, "libc6 (>= 2.39)", libgcc-s1]
+  rpm:
+    depends: [git, "glibc >= 2.39", libgcc]
+  archlinux:
+    depends: [git, "glibc>=2.39", gcc-libs]
