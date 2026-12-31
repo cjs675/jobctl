@@ -7,9 +7,16 @@ Run `jobctl COMMAND --help` for argument details. Use `--home DIR` to override `
 
 ## Local commands
 
+Run `jobctl` to open the dashboard. The first command that needs the daemon starts it in the background. Commands sharing a `JOBCTL_HOME` reuse that daemon. Press **q** to close the dashboard while workers continue. Press **Ctrl+C** twice within two seconds in the dashboard to stop the shared daemon and exit when idle.
+
+Use `--no-start` in scripts that should fail if the daemon is unavailable. Help, version, themes, daemon status and stop never start a daemon. An explicit `daemon start` always requests startup.
+
 | Command | Purpose |
 | --- | --- |
-| `serve` | Run the foreground daemon |
+| `daemon start` | Start the daemon in the background or reuse the running one |
+| `daemon status` | Show whether the daemon is running, its PID and version |
+| `daemon stop` | Stop the daemon once queued and active worker turns have finished. If any remain, the command exits with an error. |
+| `serve` | Run in the foreground for debugging or a service manager |
 | `ui` | Open the dashboard, also the default in a terminal |
 | `theme [NAME]` | List or save themes, even with the daemon stopped |
 

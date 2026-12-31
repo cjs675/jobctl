@@ -1,13 +1,8 @@
-use crate::{Command, Request, store::Store};
+mod startup;
+use crate::{Command, DaemonAction, Request, store::Store};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{
-    fs,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs, os::unix::fs::FileTypeExt, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -43,18 +38,20 @@ async fn send(stream: &mut UnixStream, data: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-pub async fn call(home: &Path, request: Request) -> Result<Value> {
-    let mut stream = UnixStream::connect(home.join("jobctl.sock"))
-        .await
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
-                anyhow::anyhow!(
-                    "daemon unavailable in '{}'. Run `jobctl serve` with the same JOBCTL_HOME.",
-                    home.display()
-                )
-            }
-            _ => anyhow::anyhow!("cannot connect to '{}' ({e})", home.display()),
-        })?;
+pub async fn call(home: &Path, request: Request, auto_start: bool) -> Result<Value> {
+    let start = match request.command {
+        Command::Daemon { action } => matches!(action, DaemonAction::Start),
+        _ => auto_start,
+    };
+    let Some(mut stream) = startup::connect(home, start).await? else {
+        if matches!(request.command, Command::Daemon { .. }) {
+            return Ok(serde_json::json!({"status":"stopped"}));
+        }
+        anyhow::bail!(
+            "daemon unavailable in '{}'. Run `jobctl serve` with the same JOBCTL_HOME.",
+            home.display()
+        );
+    };
     let wait = match request.command {
         Command::Inbox { wait } => wait,
         _ => 0,
@@ -70,23 +67,29 @@ pub async fn call(home: &Path, request: Request) -> Result<Value> {
         Command::Dispatch { .. } | Command::Launch { .. } => {
             "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
         }
+        Command::Daemon { .. } => "No daemon response. If upgrading from v0.1, stop the old foreground daemon with Ctrl+C.",
         Command::Live => "Live view unavailable. Restart the daemon with the updated jobctl serve.",
         Command::Respond { .. } => "Response lost. Check history and restart outdated daemons.",
         _ => "daemon connection lost",
     })?;
-    serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)
+    let reply = serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)?;
+    if matches!(
+        request.command,
+        Command::Daemon {
+            action: DaemonAction::Stop
+        }
+    ) {
+        // The listener releases this stream after unlinking the socket.
+        ensure!(
+            timeout(IO_TIMEOUT, stream.read(&mut [0])).await?? == 0,
+            "unexpected data after shutdown"
+        );
+    }
+    Ok(reply)
 }
 
 pub async fn serve(home: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(home)?;
-    let meta = home.symlink_metadata()?;
-    ensure!(
-        meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
-        "JOBCTL_HOME must be a private directory (mode 700)"
-    );
+    startup::prepare(home)?;
     let lock = fs::File::options()
         .create(true)
         .write(true)
@@ -117,9 +120,14 @@ pub async fn serve(home: &Path) -> Result<()> {
     };
     spawn_jobs(store.pending(true)?);
     let actor = std::thread::spawn(move || {
+        let mut stopping = false;
         while let Some(message) = rx.blocking_recv() {
             match message {
                 Envelope::Client(request, reply) => {
+                    if stopping {
+                        let _ = reply.send(Err("daemon is stopping".into()));
+                        continue;
+                    }
                     let result = store.handle(&request).map_err(|e| format!("{e:#}"));
                     if result.is_ok()
                         && matches!(
@@ -156,6 +164,13 @@ pub async fn serve(home: &Path) -> Result<()> {
                     {
                         updates.send_replace(());
                     }
+                    stopping = result.is_ok()
+                        && matches!(
+                            request.command,
+                            Command::Daemon {
+                                action: DaemonAction::Stop
+                            }
+                        );
                     let _ = reply.send(result);
                 }
                 Envelope::Update(task, id, progress, reply) => {
@@ -174,23 +189,31 @@ pub async fn serve(home: &Path) -> Result<()> {
     let mut clients = tokio::task::JoinSet::new();
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);
-    loop {
+    let stopped = loop {
         tokio::select! {
-            _=&mut shutdown=>break,
+            _=&mut shutdown=>break None,
             _=tx.closed()=>anyhow::bail!("store actor stopped"),
-            Some(_) = clients.join_next() => (),
+            Some(client) = clients.join_next() => {
+                if let Ok(Some(stream)) = client {
+                    break Some(stream);
+                }
+            },
             incoming=listener.accept(), if clients.len() < 128 => {
                 let (stream,_)=incoming?;
                 let tx=tx.clone();
                 let watcher=watcher.clone();
                 clients.spawn(async move{
-                    if let Err(e)=handle(stream,tx,watcher).await{
-                        eprintln!("connection: {e:#}");
+                    match handle(stream,tx,watcher).await {
+                        Ok(stop) => stop,
+                        Err(e) => {
+                            eprintln!("connection: {e:#}");
+                            None
+                        }
                     }
                 });
             }
         }
-    }
+    };
     fs::remove_file(socket)?;
     drop(tx);
     clients.shutdown().await;
@@ -198,6 +221,8 @@ pub async fn serve(home: &Path) -> Result<()> {
     actor
         .join()
         .map_err(|_| anyhow::anyhow!("store actor failed"))?;
+    drop(lock);
+    drop(stopped);
     Ok(())
 }
 
@@ -205,7 +230,7 @@ async fn handle(
     mut stream: UnixStream,
     tx: mpsc::Sender<Envelope>,
     mut updates: watch::Receiver<()>,
-) -> Result<()> {
+) -> Result<Option<UnixStream>> {
     let data = timeout(IO_TIMEOUT, receive(&mut stream, 2 * 1024 * 1024)).await??;
     let req = Arc::new(serde_json::from_slice::<Request>(&data)?);
     drop(data);
@@ -233,9 +258,21 @@ async fn handle(
             update=updates.changed()=>{update?;}
             _=tokio::time::sleep_until(deadline)=>break result,
             // A readiness hint can be stale. Wait for actual EOF or extra input.
-            _=stream.read_u8()=>return Ok(()),
+            _=stream.read_u8()=>return Ok(None),
         }
     };
-    timeout(IO_TIMEOUT, send(&mut stream, serde_json::to_vec(&reply)?)).await??;
-    Ok(())
+    let sent = timeout(IO_TIMEOUT, send(&mut stream, serde_json::to_vec(&reply)?)).await;
+    if reply.is_ok()
+        && matches!(
+            req.command,
+            Command::Daemon {
+                action: DaemonAction::Stop
+            }
+        )
+    {
+        // A disconnected caller must not leave the store stuck in shutdown.
+        return Ok(Some(stream));
+    }
+    sent??;
+    Ok(None)
 }

@@ -25,6 +25,9 @@ struct Cli {
     /// Emit JSON even on an interactive terminal
     #[arg(long, global = true)]
     json: bool,
+    /// Require an existing daemon instead of starting one automatically
+    #[arg(long, global = true)]
+    no_start: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -111,6 +114,14 @@ enum Decision {
     Approve,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DaemonAction {
+    Start,
+    Status,
+    Stop,
+}
+
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
@@ -122,6 +133,11 @@ enum Command {
     /// List themes or save a preference, e.g. jobctl theme tokyo-night
     #[serde(skip)]
     Theme { name: Option<String> },
+    /// Start in the background, check status, or stop an idle daemon
+    Daemon {
+        #[arg(value_enum, default_value = "status")]
+        action: DaemonAction,
+    },
     /// Run the foreground daemon
     Serve,
     /// Create a task and send it to the named worker
@@ -204,6 +220,7 @@ async fn run() -> Result<()> {
         actor,
         command,
         json,
+        no_start,
     } = Cli::parse();
     let home = home
         .or_else(|| std::env::home_dir().map(|p| p.join(".jobctl")))
@@ -218,14 +235,14 @@ async fn run() -> Result<()> {
         return theme::command(&home, name.as_deref(), json || !io::stdout().is_terminal());
     }
     if matches!(command, Command::Live) && interactive && !json {
-        return ui::run(&home, actor, true).await;
+        return ui::run(&home, actor, true, !no_start).await;
     }
     if matches!(command, Command::Ui) {
         ensure!(
             interactive && !json,
             "ui requires an interactive terminal. Use `jobctl board --json` instead."
         );
-        return ui::run(&home, actor, false).await;
+        return ui::run(&home, actor, false, !no_start).await;
     }
     if matches!(command, Command::Serve) {
         return daemon::serve(&home).await;
@@ -242,7 +259,7 @@ async fn run() -> Result<()> {
         _ => {}
     }
     let label = output::label(&command);
-    let reply = daemon::call(&home, Request { actor, command }).await?;
+    let reply = daemon::call(&home, Request { actor, command }, !no_start).await?;
     if json || !io::stdout().is_terminal() {
         println!("{}", serde_json::to_string_pretty(&reply)?);
     } else {

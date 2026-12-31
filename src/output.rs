@@ -88,6 +88,11 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
                 );
             }
         }
+    } else if let Some(status) = reply["status"].as_str() {
+        println!("Daemon {}", accent(clean(status)));
+        if let Some(pid) = reply["pid"].as_u64() {
+            println!("PID {pid}  ·  jobctl {}", field(reply, "version"));
+        }
     } else if let Some(body) = reply["body"].as_str() {
         println!(
             "{}  {} → {}  {}\n\n{}",

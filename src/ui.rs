@@ -196,9 +196,6 @@ impl App {
 
     async fn input(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<bool> {
         use KeyCode::*;
-        if key.code == Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return Ok(false);
-        }
         self.notice = None;
         if let Some(live) = &mut self.live {
             match key.code {
@@ -369,6 +366,7 @@ impl App {
 }
 
 struct Client<'a> {
+    auto_start: bool,
     home: &'a Path,
     actor: String,
 }
@@ -381,6 +379,7 @@ impl Client<'_> {
                 actor: self.actor.clone(),
                 command,
             },
+            self.auto_start,
         )
         .await
     }
@@ -389,8 +388,36 @@ impl Client<'_> {
     }
 }
 
-pub async fn run(home: &Path, actor: String, fullscreen: bool) -> Result<()> {
-    let client = Client { home, actor };
+struct ShutdownNotice {
+    deadline: Instant,
+    error: Option<String>,
+}
+
+impl ShutdownNotice {
+    fn draw(&self, frame: &mut Frame, theme: Theme) {
+        let area = frame.area();
+        let row = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
+        let message = self
+            .error
+            .as_deref()
+            .unwrap_or("Ctrl+C again to stop daemon and exit");
+        frame.render_widget(ratatui::widgets::Clear, row);
+        frame.render_widget(
+            Paragraph::new(message)
+                .centered()
+                .reversed()
+                .fg(theme.accent),
+            row,
+        );
+    }
+}
+
+pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool) -> Result<()> {
+    let mut client = Client {
+        home,
+        actor,
+        auto_start,
+    };
     let mut app = App {
         theme: Theme::load(home),
         live: fullscreen.then(live::Monitor::default),
@@ -398,6 +425,8 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool) -> Result<()> {
         ..App::default()
     };
     app.refresh(&client).await?;
+    // An open dashboard should respect an explicit stop from another client.
+    client.auto_start = false;
     let mut terminal = ratatui::try_init()?;
     let result = async {
         crossterm::execute!(
@@ -408,6 +437,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool) -> Result<()> {
         let mut previous = Instant::now();
         let mut screen = motion::Screen::default();
         let mut focused = true;
+        let mut shutdown: Option<ShutdownNotice> = None;
         let mut refresh = previous + app.refresh_interval();
         loop {
             let now = Instant::now();
@@ -415,23 +445,60 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool) -> Result<()> {
                 screen.advance(now.duration_since(previous));
             }
             previous = now;
-            terminal.draw(|frame| screen.render(frame, &mut app, &client.actor))?;
+            shutdown = shutdown.filter(|notice| now < notice.deadline);
+            terminal.draw(|frame| {
+                screen.render(frame, &mut app, &client.actor);
+                if let Some(notice) = &shutdown {
+                    notice.draw(frame, app.theme);
+                }
+            })?;
             let wake = screen
                 .interval()
                 .filter(|_| focused)
                 .map_or(refresh, |interval| refresh.min(now + interval));
+            let wake = shutdown
+                .as_ref()
+                .map_or(wake, |notice| wake.min(notice.deadline));
             if event::poll(wake.saturating_duration_since(Instant::now()))? {
                 screen.invalidate();
                 match event::read()? {
-                    Event::FocusLost => focused = false,
+                    Event::FocusLost => {
+                        shutdown = None;
+                        focused = false;
+                    }
                     Event::FocusGained => focused = true,
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        let previous_notice = shutdown.take();
+                        if key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
+                            let now = Instant::now();
+                            let confirmed = previous_notice
+                                .is_some_and(|n| n.error.is_none() && now < n.deadline);
+                            shutdown = Some(if confirmed {
+                                match client
+                                    .call(Command::Daemon {
+                                        action: crate::DaemonAction::Stop,
+                                    })
+                                    .await
+                                {
+                                    Ok(_) => break,
+                                    Err(e) => ShutdownNotice {
+                                        deadline: Instant::now() + Duration::from_secs(4),
+                                        error: Some(clean(&e.to_string())),
+                                    },
+                                }
+                            } else {
+                                ShutdownNotice {
+                                    deadline: now + Duration::from_secs(2),
+                                    error: None,
+                                }
+                            });
+                            continue;
+                        }
                         let size = terminal.size()?;
                         if size.width < 42 || size.height < 13 {
-                            if matches!(key.code, KeyCode::Char('q') | KeyCode::Esc)
-                                || (key.code == KeyCode::Char('c')
-                                    && key.modifiers.contains(KeyModifiers::CONTROL))
-                            {
+                            if matches!(key.code, KeyCode::Char('q') | KeyCode::Esc) {
                                 break;
                             }
                         } else {
@@ -445,6 +512,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool) -> Result<()> {
                         }
                     }
                     Event::Paste(text) => {
+                        shutdown = None;
                         if let Some(form) = &mut app.response {
                             form.paste(&text);
                         } else if let Some(form) = &mut app.launcher {
@@ -848,6 +916,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         // No daemon is running. Opening, reviewing or cancelling must stay local.
         let client = Client {
+            auto_start: false,
             home: home.path(),
             actor: "lead".into(),
         };
@@ -891,6 +960,7 @@ mod tests {
         use KeyCode::*;
         let home = tempfile::tempdir().unwrap();
         let client = Client {
+            auto_start: false,
             home: home.path(),
             actor: "lead".into(),
         };
@@ -919,6 +989,7 @@ mod tests {
         use KeyCode::*;
         let home = tempfile::tempdir().unwrap();
         let client = Client {
+            auto_start: false,
             home: home.path(),
             actor: "lead".into(),
         };
@@ -967,6 +1038,7 @@ for π",
         use KeyCode::*;
         let home = tempfile::tempdir().unwrap();
         let client = Client {
+            auto_start: false,
             home: home.path(),
             actor: "lead".into(),
         };
@@ -1018,6 +1090,7 @@ for π",
         use KeyCode::*;
         let home = tempfile::tempdir().unwrap();
         let client = Client {
+            auto_start: false,
             home: home.path(),
             actor: "lead".into(),
         };
@@ -1081,6 +1154,7 @@ for π",
     async fn motion_is_local_and_pause_survives_tab_changes() {
         let home = tempfile::tempdir().unwrap();
         let client = Client {
+            auto_start: false,
             home: home.path(),
             actor: "lead".into(),
         };

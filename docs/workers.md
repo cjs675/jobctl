@@ -3,7 +3,7 @@ title: "Worker backends"
 description: "Choose the worker CLI and pass a model or agent mode for a task."
 ---
 
-Install the CLI and sign in from the environment where you run `jobctl serve`. The daemon launches the worker. The label in `assign` only routes messages.
+Install the CLI and sign in before first running `jobctl`. The background daemon inherits that shell’s PATH and environment. After changing them, run `jobctl daemon stop` when idle and reopen `jobctl`. The daemon launches the worker. The label in `assign` only routes messages.
 
 ```sh
 jobctl assign demo worker-a "Review the test fixtures"

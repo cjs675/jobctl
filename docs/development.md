@@ -14,9 +14,10 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked
 cargo test --locked
+python3 .github/scripts/test_terminal.py target/debug/jobctl
 ```
 
-Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. They need no external model.
+Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. The terminal test opens the dashboard in a pseudo-terminal and checks both **q** and double **Ctrl+C**. These tests need no external model.
 
 ## Prepare a release
 

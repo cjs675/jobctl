@@ -1,25 +1,22 @@
 ---
 title: "Your first handoff"
-description: "Assign, answer, approve and recall a task using two terminals and no model calls."
+description: "Assign, answer, approve and recall a task in one terminal without model calls."
 ---
 
-[Install jobctl](/install) and open two terminals. This walkthrough uses a fresh temporary directory so the example IDs work and your regular board stays untouched.
+[Install jobctl](/install) and follow these steps in one terminal. The default label `codex` becomes the lead. Using that label does not launch Codex.
 
-## 1. Start the daemon
+## 1. Create an isolated workspace
 
-In terminal A, start an isolated daemon.
+Start a subshell so your usual settings return automatically when you exit. A fresh database keeps the example IDs predictable.
 
 ```sh
+sh
 export JOBCTL_HOME="$(mktemp -d /tmp/jobctl.XXXXXX)"
-printf 'export JOBCTL_HOME=%s\n' "$JOBCTL_HOME"
-jobctl serve
 ```
-
-Wait for `jobctl listening`. Copy the **printed export line** into terminal B. It points both terminals at the same private directory.
 
 ## 2. Assign and start
 
-In terminal B, run the remaining commands. The default label `codex` becomes the lead when you assign the task. Using that label does not launch Codex.
+The first assignment starts the daemon in the background. Run each command at the same prompt.
 
 ```sh
 jobctl assign demo worker-a "Investigate the balance cache"
@@ -51,4 +48,11 @@ jobctl recall demo "stale balances"
 
 The board now shows `approved`. The search still finds the submission after acknowledgement. Here `1` is the task ID and `5` is the submission event ID. Use the IDs returned by your own commands on a populated board.
 
-Open `jobctl ui` in terminal B to inspect the timeline. Press **q** to quit. Stop the daemon with **Ctrl+C** in terminal A. Run `unset JOBCTL_HOME` in both terminals to return to the default store. The demo data stays in the temporary directory until it is removed.
+Run `jobctl` to inspect the timeline. Press **q** to return to the prompt, then stop the demo daemon and exit the subshell.
+
+```sh
+jobctl daemon stop
+exit
+```
+
+The demo data stays in the temporary directory until it is removed.

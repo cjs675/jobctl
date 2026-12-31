@@ -3,7 +3,7 @@ title: "Terminal dashboard"
 description: "Launch tasks, track runs and respond to workers from the keyboard."
 ---
 
-With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes.
+Run `jobctl` or `jobctl ui` to start the daemon and open the dashboard. Press **q** to return to your shell. Workers keep running. Press **Ctrl+C** twice within two seconds to stop the shared daemon and exit. Another key cancels the confirmation. If a worker turn is queued or running, the dashboard stays open. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes.
 
 ![The jobctl dashboard showing a worker report, event history and the animated Runs view](./images/dashboard.gif)
 
@@ -19,7 +19,7 @@ To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation u
 
 ## Fullscreen live monitor
 
-Press **f** from Board, Inbox or Runs, or start `jobctl live` in a separate terminal with the daemon running. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. It updates once a second and never acknowledges messages or starts a model turn.
+Press **f** from Board, Inbox or Runs, or run `jobctl live` directly. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. It updates once a second and never acknowledges messages or starts a model turn.
 
 ![Live view with a rotating hub, open tasks and recent events](./images/live.gif)
 
@@ -35,10 +35,11 @@ The map covers the 100 newest open tasks. Counts reflect those tasks. The feed l
 | `v` / `r` | Toggle motion or refresh now |
 | `f` or Esc | Return to the previous dashboard view |
 | `q` | Quit the client |
+| Ctrl+C twice | Stop the idle daemon and exit |
 
 Use `jobctl live --json` for one snapshot with `tasks` and `events`. Task titles and participant labels are visible. Message bodies, reports, session IDs and prompts stay out of the snapshot. Ordinary events have an `event_id` for `jobctl read`. Worker acknowledgements have a `call_id` instead. The daemon keeps the last 50 calls until it exits, separate from inboxes and searchable history.
 
-If an older daemon is running, let active turns finish and restart it with the updated `jobctl serve` binary.
+After an upgrade, [restart the daemon](/troubleshooting#daemon-unavailable) to use the new version.
 
 ## Keyboard shortcuts
 
@@ -79,7 +80,7 @@ Select the latest question or submission on **Board** or **Inbox** and press **E
 - Type or paste a message. **Ctrl+N** inserts a line break and **Ctrl+U** clears the draft. Press **Enter** to check the message, then **y** to send. **Esc** returns to editing or cancels from the editor.
 - A successful response marks just that event read. If another participant advances the task, the daemon rejects the outdated response and leaves the draft open. Check the latest event before responding again.
 
-Answers and revision requests on active worker sessions can consume model credits. Approval records the decision without starting a turn, merging changes or removing the worktree. Restart an older daemon with the rebuilt `jobctl serve` before using these actions.
+Answers and revision requests on active worker sessions can consume model credits. Approval records the decision without starting a turn, merging changes or removing the worktree.
 
 ## Themes
 

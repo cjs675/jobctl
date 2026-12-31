@@ -54,6 +54,15 @@ impl Store {
         label(actor)?;
         let db = &self.0;
         match command {
+            Daemon { action: crate::DaemonAction::Stop } => {
+                let active: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runs WHERE phase IN ('queued','preparing','watching'))",
+                    [], |row| row.get(0),
+                )?;
+                ensure!(!active, "workers are active. Check `jobctl runs` and wait for them to finish.");
+                Ok(json!({"status":"stopped"}))
+            }
+            Daemon { .. } => Ok(json!({"status":"running","pid":std::process::id(),"version":env!("CARGO_PKG_VERSION")})),
             Serve | Ui | Theme { .. } => bail!("expected a daemon request"),
             // One turn on the store actor gives the monitor a consistent cut of all projects.
             // Project only routing metadata. Never copy report bodies, prompts or session IDs.

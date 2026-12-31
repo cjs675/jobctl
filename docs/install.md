@@ -25,7 +25,7 @@ Use the Linux archive inside [WSL 2](https://learn.microsoft.com/en-us/windows/w
 Open the download directory. Set `pkg` to your archive name without `.tar.gz`. This example uses Linux on x86_64.
 
 ```sh
-pkg=jobctl-v0.1.0-linux-x86_64
+pkg=jobctl-v0.2.0-linux-x86_64
 awk -v file="$pkg.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c -
 ```
 
@@ -54,4 +54,8 @@ jobctl --version
 
 ## Start jobctl
 
-Run `jobctl serve` in one terminal and `jobctl ui` in another. For a guided demo with a temporary database and no model calls, try [your first handoff](/quickstart).
+Run `jobctl`. It starts the daemon in the background and opens the dashboard in the same terminal. Press **q** to return to your shell, or press **Ctrl+C** twice to stop the idle daemon and exit. Use `jobctl daemon status` to check the running version or `jobctl daemon stop` to shut it down.
+
+Upgrading from v0.1? Let active turns finish, then press **Ctrl+C** in the old `jobctl serve` terminal before opening the new dashboard.
+
+For a guided demo with a temporary database and no model calls, try [your first handoff](/quickstart).

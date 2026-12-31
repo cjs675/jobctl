@@ -5,9 +5,9 @@ description: "Recover a stalled turn or disconnected client without duplicating 
 
 ## Daemon unavailable
 
-Check that `jobctl serve` is running. Compare `JOBCTL_HOME` in the client and daemon shells. Both must use the same private directory (mode 700). Use a short path to stay within the Unix socket length limit.
+Run `jobctl daemon status` to check the daemon without starting it. Run `jobctl daemon start` to start it, or `jobctl serve` to see foreground logs. Compare `JOBCTL_HOME` across clients. All clients must use the same private directory (mode 700). Use a short path to stay within the Unix socket length limit.
 
-After an upgrade, let active CLI turns finish. Stop the old daemon with **Ctrl+C**, then run the rebuilt binary with the same home. Database upgrades preserve backend and session IDs. Runs created before backend selection was available keep OpenCode.
+After an upgrade or a change to your worker PATH, let active turns finish. Run `jobctl daemon stop`, then `jobctl` with the same home. For v0.1, press **Ctrl+C** in the original foreground terminal to stop it. Database upgrades preserve backend and session IDs. Runs created before backend selection was available keep OpenCode.
 
 ## Dispatch rejected
 

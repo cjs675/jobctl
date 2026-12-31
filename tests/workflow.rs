@@ -376,6 +376,8 @@ fn restart_watches_without_resending() {
     let server = start(h);
     let tree = dispatch(h, "1", "Wait");
     wait_phase(h, "1", "watching");
+    assert!(failure(h, &["daemon", "stop"]).contains("workers are active"));
+    assert_eq!(run(h, &["daemon", "status"])["status"], "running");
     drop(server);
     std::fs::write(tree.join(".finish"), "").unwrap();
     let _restarted = start(h);
@@ -414,7 +416,7 @@ fn cli_errors_identify_the_bad_input() {
     std::fs::write(h.join("notes"), "").unwrap();
     assert!(dispatch("notes").contains("directory"));
     assert!(dispatch(".").contains("Git"));
-    assert!(failure(h, &["board"]).contains("jobctl serve"));
+    assert!(failure(h, &["--no-start", "board"]).contains("jobctl serve"));
     let spec = failure(
         h,
         &["assign", "proj", "agent", "demo", "--spec", "missing.md"],
@@ -846,4 +848,83 @@ fn live_is_read_only_and_omits_message_bodies() {
     let snapshot = call(&["live"]);
     assert_eq!(snapshot["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["events"][0]["kind"], "approved");
+}
+
+#[test]
+fn one_terminal_lifecycle_and_persistence() {
+    let dir = home();
+    let h = dir.path();
+    assert_eq!(run(h, &["daemon", "status"])["status"], "stopped");
+    assert_eq!(run(h, &["daemon", "stop"])["status"], "stopped");
+    assert!(!h.join("jobctl.db").exists());
+    assert!(failure(h, &["--no-start", "board"]).contains("daemon unavailable"));
+    assert_eq!(run(h, &["assign", "demo", "a", "Auto"])["task_id"], 1);
+    let first = run(h, &["daemon", "status"]);
+    assert_eq!(first["status"], "running");
+    assert!(first["pid"].is_number());
+    assert_eq!(run(h, &["daemon", "start"]), first);
+    assert_eq!(run(h, &["--no-start", "board"])[0]["title"], "Auto");
+    assert_eq!(run(h, &["daemon", "stop"])["status"], "stopped");
+    assert!(!h.join("jobctl.sock").exists());
+    assert_eq!(run(h, &[])[0]["title"], "Auto");
+    run(h, &["daemon", "stop"]);
+}
+
+#[test]
+fn simultaneous_first_commands_share_one_daemon() {
+    let dir = home();
+    let h = dir.path();
+    let children: Vec<_> = (0..8)
+        .map(|_| {
+            cli(h)
+                .args(["assign", "demo", "a", "Once"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in children {
+        assert!(child.wait_with_output().unwrap().status.success());
+    }
+    assert_eq!(run(h, &["board"]).as_array().unwrap().len(), 8);
+    run(h, &["daemon", "stop"]);
+}
+
+#[test]
+fn automatic_start_preserves_non_socket_files_and_private_home() {
+    let dir = home();
+    let h = dir.path();
+    let socket = h.join("jobctl.sock");
+    std::fs::write(&socket, "keep me").unwrap();
+    assert!(failure(h, &["board"]).contains("non-socket"));
+    assert_eq!(std::fs::read_to_string(socket).unwrap(), "keep me");
+    let public = h.join("public");
+    std::fs::create_dir(&public).unwrap();
+    std::fs::set_permissions(&public, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(failure(&public, &["board"]).contains("private directory"));
+    assert!(!public.join("jobctl.db").exists());
+}
+
+#[test]
+fn stale_socket_recovers_with_explicit_home() {
+    let dir = home();
+    let h = dir.path();
+    drop(std::os::unix::net::UnixListener::bind(h.join("jobctl.sock")).unwrap());
+    let output = cli(&h.join("unused"))
+        .arg("--home")
+        .arg(h)
+        .args(["live", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["tasks"],
+        serde_json::json!([])
+    );
+    assert!(!h.join("unused").exists());
+    run(h, &["daemon", "stop"]);
 }

@@ -6,7 +6,7 @@ on:
     paths: &paths
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'
-      - '.github/scripts/package.py'
+      - '.github/scripts/*.py'
       - 'Cargo.*'
       - 'rust-toolchain*'
       - '.cargo/**'
@@ -59,6 +59,8 @@ jobs:
         run: cargo +stable build --frozen
       - name: Run offline tests
         run: cargo +stable test --frozen
+      - name: Test dashboard lifecycle in a pseudo-terminal
+        run: python3 .github/scripts/test_terminal.py target/debug/jobctl
       - name: Build and test release archive
         if: inputs.package
         run: |

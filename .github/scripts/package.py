@@ -4,11 +4,9 @@ import json
 import os
 from pathlib import Path
 import platform
-import signal
 import subprocess
 import tarfile
 import tempfile
-import time
 
 
 def smoke_test(binary, version, home):
@@ -19,14 +17,9 @@ def smoke_test(binary, version, home):
 
     if cli("--version") != f"jobctl {version}":
         raise RuntimeError("Packaged binary does not match Cargo.toml")
-    daemon = subprocess.Popen([binary, "serve"], env=env)
+    if json.loads(cli("daemon", "status"))["status"] != "stopped":
+        raise RuntimeError("Unexpected daemon before first use")
     try:
-        for _ in range(100):
-            if daemon.poll() is not None:
-                raise RuntimeError("Packaged daemon exited at startup")
-            if (home / "jobctl.sock").exists():
-                break
-            time.sleep(0.05)
         cli("assign", "demo", "worker", "Test the release")
         cli("--as", "worker", "start", "1")
         cli("--as", "worker", "submit", "1", "Archive verified")
@@ -36,13 +29,9 @@ def smoke_test(binary, version, home):
         if not json.loads(cli("recall", "demo", "verified")):
             raise RuntimeError("Could not find the submitted report")
     finally:
-        daemon.send_signal(signal.SIGINT)
-        try:
-            daemon.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            daemon.kill()
-            daemon.wait()
-            raise
+        cli("daemon", "stop")
+    if json.loads(cli("daemon", "status"))["status"] != "stopped":
+        raise RuntimeError("Packaged daemon did not stop")
 
 
 def main():
