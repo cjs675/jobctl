@@ -6,7 +6,7 @@ Coordinate coding agents from one terminal. Give each worker a Git worktree, fol
 
 [Documentation](https://docs.jobctl.systems) · [First handoff](https://docs.jobctl.systems/quickstart) · [Worker backends](https://docs.jobctl.systems/workers) · [CLI reference](https://docs.jobctl.systems/cli)
 
-![Live view showing an assignment, an OpenCode call, and reports arriving from workers](docs/images/live.gif)
+![Live view cycles through Mint, Dracula, Solarized Light and Gruvbox Dark as workers receive assignments and submit reports](docs/images/live.gif)
 
 ## Get started
 

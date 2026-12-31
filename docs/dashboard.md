@@ -37,7 +37,7 @@ To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation u
 
 Press **f** from Board, Inbox or Runs, or run `jobctl live` directly. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. It updates once a second and never acknowledges messages or starts a model turn.
 
-![Live view with a rotating hub, open tasks and recent events](./images/live.gif)
+![Live activity in Mint, Dracula, Solarized Light and Gruvbox Dark with assignments, a worker call and submitted reports](./images/live.gif)
 
 Each line connects the hub to one open task. The label shows the lead, worker and project. During automatic dispatch you can also see the backend and run phase. Moving strands indicate running work. Blocked tasks pulse in the warning color and failures use the error color. A pulse shows the newest delivery for each visible task since the last refresh. Approval removes the task from the map and stays in the feed.
 

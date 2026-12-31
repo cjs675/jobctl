@@ -118,9 +118,7 @@ impl Monitor {
         };
         if wide {
             f.render_widget(
-                Line::from(format!("{status}  "))
-                    .fg(theme.muted)
-                    .right_aligned(),
+                Line::from(format!("{status}  ").fg(theme.muted)).right_aligned(),
                 top,
             );
         }
@@ -442,6 +440,21 @@ mod tests {
                 json!({"task_id":1,"lead":"head","worker":"pi-1","state":"running","title":"Test docs"}),
             ],
             events: vec![json!({"event_id":event,"kind":kind,"task_id":1,"sender":sender})],
+        }
+    }
+
+    #[test]
+    fn refresh_label_preserves_live_header_colors() {
+        for &theme in crate::theme::THEMES {
+            let mut term = Terminal::new(TestBackend::new(112, 27)).unwrap();
+            term.draw(|f| {
+                Monitor::default().draw(f, theme, false);
+            })
+            .unwrap();
+            let buf = term.backend().buffer();
+            assert_eq!(buf[(1, 0)].fg, theme.badge().fg.unwrap(), "{}", theme.name);
+            assert_eq!(buf[(10, 0)].fg, theme.accent, "{}", theme.name);
+            assert_eq!(buf[(102, 0)].fg, theme.muted, "{}", theme.name);
         }
     }
 
