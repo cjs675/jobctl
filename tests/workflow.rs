@@ -1584,6 +1584,8 @@ fn doctor_reports_old_or_damaged_storage_without_migration() {
     let report = run(h, &["doctor", "--repo", repo.to_str().unwrap()]);
     assert_eq!(report["database"]["status"], "upgrade_required");
     assert_eq!(report["database"]["schema"], 1);
+    assert!(report["actions"][0].as_str().unwrap().contains("backups/"));
+    assert!(!h.join("backups").exists());
     assert_eq!(report["config"]["status"], "invalid");
     assert!(report["actions"].as_array().unwrap().len() >= 2);
     assert!(!h.join("jobctl.sock").exists());

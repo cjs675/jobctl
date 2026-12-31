@@ -216,7 +216,7 @@ pub async fn doctor(home: &Path, actor: &str, repo: &Path, machine: bool) -> Res
     let mut actions = Vec::<String>::new();
     match data["database"]["status"].as_str() {
         Some("error")=>actions.push("Check home permissions and back up the entire home before investigating database damage.".into()),
-        Some("upgrade_required")=>actions.push("Finish active work, stop the daemon and back up the entire home before upgrading.".into()),
+        Some("upgrade_required")=>actions.push("Finish active work, stop the daemon and upgrade. The first start automatically snapshots the database to backups/ before migrating and blocks the migration if the backup fails.".into()),
         Some("newer_schema")=>actions.push("Use a newer jobctl binary for this database.".into()),
         _=>{}
     }

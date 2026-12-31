@@ -4,6 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
+mod backup;
+
 pub const SCHEMA_VERSION: i64 = 9;
 
 pub struct Store {
@@ -23,14 +25,29 @@ pub(crate) struct Capacity {
 impl Store {
     pub fn open(path: &Path, limits: Limits) -> Result<Self> {
         let db = Connection::open(path)?;
+        let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
+        ensure!(
+            (0..=SCHEMA_VERSION).contains(&version),
+            "unsupported schema {version}"
+        );
+        if version == 0 {
+            ensure!(
+                !db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| r
+                    .get::<_, bool>(0))?,
+                "refusing to initialize a nonempty database with no schema version"
+            );
+        } else if version < SCHEMA_VERSION {
+            let home = path.parent().context("missing database directory")?;
+            backup::snapshot(&db, home, version).with_context(|| format!(
+                "pre-migration backup failed in {}. Check free space and permissions. Schema {version} unchanged",
+                home.join("backups").display()
+            ))?;
+        }
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
         )?;
-        let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
-        match version {
-            0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=SCHEMA_VERSION => (),
-            version => bail!("unsupported schema {version}"),
+        if version == 0 {
+            db.execute_batch(include_str!("../migrations/001.sql"))?;
         }
         if version < 2 {
             db.execute_batch(include_str!("../migrations/002.sql"))?;
@@ -699,6 +716,115 @@ mod tests {
         let scoped = check("project stats", stats(false, Some("p1".into())), 200_000)?;
         assert_eq!(scoped[0]["observed_tools"], 500);
         assert_eq!(scoped[0]["approved"], 500);
+        Ok(())
+    }
+
+    #[test]
+    fn migration_backup_is_private_standalone_and_includes_wal() -> Result<()> {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("jobctl.db");
+        let backups = dir.path().join("backups");
+        let db = Connection::open(&path)?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")?;
+        db.execute_batch(include_str!("../migrations/001.sql"))?;
+        db.execute_batch(
+            "PRAGMA wal_checkpoint(TRUNCATE);
+            INSERT INTO tasks VALUES(1,'demo','lead','worker','old task','assigned');
+            INSERT INTO events(task_id,kind,sender,recipient,body)
+            VALUES(1,'assigned','lead','worker','recoverable');",
+        )?;
+        assert!(dir.path().join("jobctl.db-wal").metadata()?.len() > 0);
+        // Keep the original connection open so a plain file copy would miss the task.
+        drop(Store::open(&path, test_limits())?);
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+            SCHEMA_VERSION
+        );
+        drop(db);
+        drop(Store::open(&path, test_limits())?);
+        let entries = fs::read_dir(&backups)?.collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(entries.len(), 1);
+        let snapshot = entries[0].path();
+        assert!(
+            entries[0]
+                .file_name()
+                .to_string_lossy()
+                .starts_with("jobctl-v1-")
+        );
+        assert_eq!(backups.metadata()?.permissions().mode() & 0o777, 0o700);
+        assert_eq!(snapshot.metadata()?.permissions().mode() & 0o777, 0o600);
+        let restored = dir.path().join("restored.db");
+        fs::copy(&snapshot, &restored)?;
+        let old = Connection::open(&restored)?;
+        assert_eq!(
+            old.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+            1
+        );
+        assert_eq!(
+            old.query_row("SELECT body FROM events WHERE id=1", [], |r| r
+                .get::<_, String>(0))?,
+            "recoverable"
+        );
+        drop(old);
+        // Upgrading the restored copy must preserve the previous backup.
+        let upgraded = Store::open(&restored, test_limits())?;
+        assert_eq!(
+            upgraded
+                .db
+                .query_row("SELECT count(*) FROM unread", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        assert!(snapshot.exists());
+        assert_eq!(fs::read_dir(&backups)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn migration_backup_failure_blocks_changes_and_rejects_symlinks() -> Result<()> {
+        use std::{fs, os::unix::fs::symlink};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("jobctl.db");
+        let db = Connection::open(&path)?;
+        db.execute_batch(include_str!("../migrations/001.sql"))?;
+        let outside = tempfile::tempdir()?;
+        symlink(outside.path(), dir.path().join("backups"))?;
+        let err = Store::open(&path, test_limits())
+            .err()
+            .context("migration skipped the backup")?;
+        assert!(err.to_string().contains("backup"));
+        assert_eq!(fs::read_dir(outside.path())?.count(), 0);
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+            1
+        );
+        assert_eq!(
+            db.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))?,
+            "delete"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn migration_backup_skips_fresh_current_and_unsupported_databases() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("jobctl.db");
+        drop(Store::open(&path, test_limits())?);
+        let store = Store::open(&path, test_limits())?;
+        store
+            .db
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)?;
+        drop(store);
+        assert!(Store::open(&path, test_limits()).is_err());
+        Connection::open(&path)?.pragma_update(None, "user_version", 0)?;
+        assert!(
+            Store::open(&path, test_limits())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("nonempty")
+        );
+        assert!(!dir.path().join("backups").exists());
         Ok(())
     }
 

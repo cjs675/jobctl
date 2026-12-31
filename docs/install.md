@@ -33,7 +33,22 @@ The v0.4 development build on main includes `jobctl update`. It uses `curl` to c
 
 On a Homebrew installation from `cjs675/tap`, run `jobctl update --install` to refresh Homebrew, check the formula version and upgrade jobctl. A pinned formula or a tap that hasn't caught up with GitHub blocks installation. The daemon refuses to stop if work is queued or running. The upgrade closes dashboards sharing this home. Reopen jobctl when it finishes.
 
-The Homebrew binary is shared across homes. Finish work in all homes and back up your data before a schema upgrade. Other installation methods can check for updates and follow the relevant instructions on this page.
+The Homebrew binary is shared across homes. Finish work in all homes before a schema upgrade. Other installation methods can check for updates and follow the relevant instructions on this page.
+
+### Automatic pre-migration backups
+
+When a newer binary first opens an older database, it writes a standalone snapshot to `$JOBCTL_HOME/backups/jobctl-v<schema>-<timestamp>-<random>.db` before running any migration. The snapshot uses SQLite's backup API, so committed changes still in the WAL are included. The `backups/` directory is `0700`, the snapshot is `0600`, and jobctl verifies its schema version and `quick_check` before publishing it. If the backup fails — for example, no free space or a `backups/` symlink — startup stops and the schema is left unchanged.
+
+Snapshots are kept indefinitely; delete old ones manually. To restore one, stop the daemon, move the current database aside, and copy the snapshot back:
+
+```sh
+jobctl daemon stop
+mv ~/.jobctl/jobctl.db ~/.jobctl/jobctl.db.migrated
+mv ~/.jobctl/jobctl.db-wal ~/.jobctl/jobctl.db.migrated-wal 2>/dev/null || true
+mv ~/.jobctl/jobctl.db-shm ~/.jobctl/jobctl.db.migrated-shm 2>/dev/null || true
+cp ~/.jobctl/backups/jobctl-v8-<timestamp>-<random>.db ~/.jobctl/jobctl.db
+jobctl doctor   # confirm the old schema, then start with a matching binary
+```
 
 **Automatic updates are off by default.** Run `jobctl update --auto on` or enable them in the [dashboard](/dashboard#update-jobctl). When you press **Ctrl+C** twice to stop an idle daemon and exit, jobctl checks for a newer stable release and installs it through Homebrew. If a new daemon starts during the check, the upgrade waits for another shutdown. There is no background timer. Pressing **q** or running `jobctl daemon stop` skips the check.
 

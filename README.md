@@ -79,7 +79,7 @@ The development build keeps unread deliveries, per-worker counts and project tim
 [**v0.3.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. **v0.4 on `main`** adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), and [integration checks across approved branches](docs/review.md#combine-parallel-branches).
 
 > [!WARNING]
-> Use a separate `JOBCTL_HOME` to try v0.4. Before upgrading an existing home, finish active work, stop the daemon and back up the entire directory. The first start migrates the database to schema 9. Older versions cannot reopen it.
+> Use a separate `JOBCTL_HOME` to try v0.4. Before upgrading an existing home, finish active work and stop the daemon. The first start automatically snapshots the database to `backups/` in that home (private `0700`/`0600`, WAL included, verified before use), blocks the migration if the snapshot fails, then migrates to schema 9. Older versions cannot reopen the migrated database — restore a snapshot manually to go back (see [Install](docs/install.md)).
 
 ---
 
