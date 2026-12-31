@@ -48,22 +48,10 @@ The prebuilt Linux binaries require **glibc 2.39 or newer**. On older systems or
 
 ### Get a package
 
-**For v0.2.0**, GitHub provides Linux archives only. To turn one into a local package, download the matching [Linux archive and SHA256SUMS](https://github.com/cjs675/jobctl/releases/tag/v0.2.0) into a fresh directory. Open that directory and run the commands below with Bash, Git, curl and tar installed. The [packaging script](https://github.com/cjs675/jobctl/blob/main/packaging/linux.sh) downloads and verifies nFPM, then writes packages beside the archive. Run it as your regular user.
-
-```bash
-version=0.2.0
-arch=$(uname -m)
-if [ "$arch" = aarch64 ]; then arch=arm64; fi
-archive="jobctl-v$version-linux-$arch.tar.gz"
-awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum -c - &&
-  git clone --depth 1 https://github.com/cjs675/jobctl.git jobctl-src &&
-  bash jobctl-src/packaging/linux.sh "$archive"
-```
-
-**For [releases](https://github.com/cjs675/jobctl/releases) with native packages**, skip the conversion. Download one package and `SHA256SUMS` from the same release into a fresh directory. Open that directory and run the following commands. Replace `X.Y.Z` with the release number without the leading `v`.
+Starting with v0.3.0, download the package for your system and `SHA256SUMS` from the same [GitHub release](https://github.com/cjs675/jobctl/releases/latest) into a fresh directory. Open that directory and set `version` to the release number without the leading `v`.
 
 ```sh
-version=X.Y.Z
+version=0.3.0
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
@@ -115,7 +103,7 @@ Use the Linux archive inside [WSL 2](https://learn.microsoft.com/en-us/windows/w
 Open the download directory. Set `pkg` to your archive name without `.tar.gz`. This example uses Linux on x86_64.
 
 ```sh
-pkg=jobctl-v0.2.0-linux-x86_64
+pkg=jobctl-v0.3.0-linux-x86_64
 awk -v file="$pkg.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c -
 ```
 

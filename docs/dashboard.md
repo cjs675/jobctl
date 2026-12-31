@@ -11,7 +11,7 @@ With **jobctl 0.3 or later**, the dashboard and live monitor subscribe to change
 
 ## Find commands and switch projects
 
-The workspace controls below require **jobctl 0.3 or later**. Check `jobctl --version`. If your [installed version](/install) is older, [build the current checkout](/install#build-from-source). Let active workers finish and run `jobctl daemon stop` before reopening the dashboard with the new version.
+The workspace controls below require **jobctl 0.3 or later**. Check `jobctl --version`. If your version is older, let active workers finish and run `jobctl daemon stop` before [upgrading jobctl](/install).
 
 **Command palette.** Press **Ctrl+P** or `:` from the dashboard or live monitor. Type a name or description, move with ↑ / ↓ or Tab / Shift+Tab, and press Enter. Esc cancels. A leading slash is optional inside the palette. On the dashboard, `/` still filters the current tab.
 
