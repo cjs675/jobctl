@@ -53,6 +53,7 @@ pub(super) struct Launcher {
     focus: usize,
     cursor: usize,
     review: Option<Review>,
+    models: Option<super::models::Models>,
     error: String,
 }
 
@@ -184,6 +185,8 @@ impl Launcher {
             }
         } else {
             Command::Dispatch {
+                profile: None,
+                pick: false,
                 task: self.task.context("Missing task ID")?,
                 options,
             }
@@ -197,7 +200,25 @@ impl Launcher {
         ))
     }
 
+    pub fn repository(&mut self, repo: &std::path::Path) -> Result<()> {
+        self.values[REPO] = repo.to_str().context("invalid repo path")?.to_owned();
+        self.cursor = self.values[REPO].len();
+        Ok(())
+    }
+
+    pub async fn models(&mut self, client: &Client<'_>, cancel_form: bool) -> Result<()> {
+        self.models = Some(super::models::Models::new(
+            &client.call(Command::Catalog).await?,
+            cancel_form,
+        )?);
+        Ok(())
+    }
+
     pub fn paste(&mut self, text: &str) {
+        if let Some(picker) = &mut self.models {
+            picker.paste(text);
+            return;
+        }
         if self.review.is_some() || self.focus == BACKEND {
             return;
         }
@@ -236,6 +257,22 @@ impl Launcher {
     async fn handle(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<Outcome> {
         use KeyCode::*;
         self.error.clear();
+        if let Some(models) = &mut self.models {
+            use super::models::Action;
+            match models.input(key.code) {
+                Action::Select(backend, model) => {
+                    self.backend = backend;
+                    self.values[MODEL] = model;
+                    self.focus = MODEL;
+                    self.cursor = self.values[MODEL].len();
+                    self.models = None;
+                }
+                Action::Cancel(true) => return Ok(Outcome::Cancelled),
+                Action::Cancel(false) => self.models = None,
+                Action::Stay => (),
+            }
+            return Ok(Outcome::Editing);
+        }
         if let Some(review) = &mut self.review {
             match key.code {
                 Esc => self.review = None,
@@ -248,6 +285,13 @@ impl Launcher {
         }
         match key.code {
             Esc => return Ok(Outcome::Cancelled),
+            Char('p')
+                if key
+                    .modifiers
+                    .contains(crossterm::event::KeyModifiers::CONTROL) =>
+            {
+                self.models(client, false).await?
+            }
             Enter => self.review = Some(self.prepare(&client.actor).await?),
             Tab | BackTab | Up | Down => {
                 let step = if matches!(key.code, BackTab | Up) {
@@ -289,6 +333,10 @@ impl Launcher {
     }
 
     pub fn draw(&mut self, f: &mut Frame, theme: Theme) {
+        if let Some(models) = &self.models {
+            models.draw(f, theme);
+            return;
+        }
         let bounds = f.area();
         let width = 76.min(bounds.width);
         let height = 19.min(bounds.height);
@@ -370,7 +418,7 @@ impl Launcher {
                 }
                 .fg(theme.muted)
             };
-            (hint, "Tab field   Enter review   Esc cancel")
+            (hint, "Tab field  ^P models  Enter review  Esc cancel")
         };
         f.render_widget(Line::from(hint), status);
         f.render_widget(Line::from(help).fg(theme.accent).bold(), keys);

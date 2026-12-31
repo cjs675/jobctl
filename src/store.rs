@@ -26,7 +26,7 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=6 => (),
+            1..=7 => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {
@@ -43,6 +43,9 @@ impl Store {
         }
         if version < 6 {
             db.execute_batch(include_str!("../migrations/006.sql"))?;
+        }
+        if version < 7 {
+            db.execute_batch(include_str!("../migrations/007.sql"))?;
         }
         db.execute_batch(
             "CREATE TEMP TABLE backend_caps(backend TEXT PRIMARY KEY, slots INTEGER NOT NULL)",
@@ -101,6 +104,8 @@ impl Store {
         label(actor)?;
         let db = &self.db;
         match command {
+            Catalog=>self.catalog(),
+            Profile{action}=>self.profile(action),
             Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),
             Inspect{task}=>self.inspect(*task),
             Stats{project,by}=>crate::lifecycle::stats(db,project.as_deref(),*by),
@@ -382,7 +387,7 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
                 action,
                 message,
             } => return respond(tx, actor, *event, *action, message),
-            Dispatch { task, options } => {
+            Dispatch { task, options, .. } => {
                 return Ok((crate::worker::dispatch(tx, actor, *task, options)?, true));
             }
             Start { task } => (

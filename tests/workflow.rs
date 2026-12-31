@@ -1387,3 +1387,75 @@ fn review_checks_exact_commit_and_protects_local_files() {
     assert!(!tree.exists());
     assert_eq!(run(h, &["inspect", "1"])["state"], "approved");
 }
+
+#[test]
+fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let repo = h.join("repo");
+    let path = repo.to_str().unwrap();
+    let report = run(h, &["doctor", "--repo", path]);
+    assert_eq!(report["daemon"]["status"], "stopped");
+    assert!(!h.join("jobctl.db").exists());
+    let server = start_with(h, &["--backend-limit", "codex=2"]);
+    let report = run(h, &["doctor", "--repo", path]);
+    assert_eq!(report["workers"]["codex"]["limit"], 2);
+    assert_eq!(report["workers"]["codex"]["available"], true);
+    assert_eq!(report["schema"], 7);
+    assert_eq!(report["repository"]["branch"], "main");
+    run(
+        h,
+        &[
+            "profile",
+            "set",
+            "fast",
+            "--backend",
+            "codex",
+            "--model",
+            "tiny",
+        ],
+    );
+    assert!(
+        failure(
+            h,
+            &[
+                "profile",
+                "set",
+                "bad",
+                "--backend",
+                "opencode",
+                "--model",
+                "tiny"
+            ]
+        )
+        .contains("provider/model")
+    );
+    drop(server);
+    let _again = start(h);
+    assert_eq!(run(h, &["profile", "list"])[0]["name"], "fast");
+    run(h, &["assign", "demo", "worker", "Ask first"]);
+    assert!(failure(h, &["dispatch", "1", "--repo", path, "--pick"]).contains("interactive"));
+    assert!(
+        failure(
+            h,
+            &["dispatch", "1", "--repo", path, "--profile", "missing"]
+        )
+        .contains("profile")
+    );
+    assert!(
+        !cli(h)
+            .args(["dispatch", "1", "--profile", "fast", "--model", "other"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    run(h, &["dispatch", "1", "--repo", path, "--profile", "fast"]);
+    wait_phase(h, "1", "blocked");
+    run(h, &["profile", "remove", "fast"]);
+    run(h, &["answer", "1", "Go"]);
+    wait_phase(h, "1", "submitted");
+    assert_eq!(run(h, &["inspect", "1"])["backend"], "codex");
+    assert_eq!(run(h, &["profile", "list"]), serde_json::json!([]));
+}

@@ -34,6 +34,7 @@ impl Palette {
                     .is_some_and(|r| r["state"] == "assigned" && r["lead"] == actor)
             {
                 items.push(("dispatch", "Dispatch assignment", "d", Char('d')));
+                items.push(("model", "Choose worker model", "m", Char('m')));
             }
             if app.current().is_some() {
                 items.push(("diff", "Review worktree changes", "D", Char('D')));

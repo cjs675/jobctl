@@ -7,6 +7,7 @@ pub fn label(command: &Command) -> &'static str {
     match command {
         Command::Inspect { .. } => "Inspect",
         Command::Stats { .. } => "Stats",
+        Command::Profile { .. } => "Profile",
         Command::Logs { .. } => "Logs",
         Command::Cancel { .. } | Command::Retry { .. } => "Worker",
         Command::Board { .. } => "Tasks",
@@ -51,7 +52,7 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
         }
         return;
     }
-    if matches!(label, "Stats" | "Inspect") {
+    if matches!(label, "Stats" | "Inspect" | "Profile") {
         println!("{}", serde_json::to_string_pretty(reply).unwrap());
         return;
     }

@@ -1,0 +1,6 @@
+BEGIN IMMEDIATE;
+CREATE TABLE profiles(
+    name TEXT PRIMARY KEY, backend TEXT NOT NULL, model TEXT
+) STRICT;
+PRAGMA user_version=7;
+COMMIT;

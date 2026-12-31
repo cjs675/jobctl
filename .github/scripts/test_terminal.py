@@ -40,6 +40,12 @@ def dashboard(binary, env, stop):
             # A paused dashboard must still wake up on changes from other clients.
             subprocess.check_output([binary, "assign", "demo", "worker", "ExternalUpdate"], env=env, timeout=10)
             expect(fd, b"ExternalUpdate")
+            os.write(fd, b"m")
+            expect(fd, b"Worker models")
+            os.write(fd, b"\x1b")
+            expect(fd, b"\x1b")
+            if json.loads(subprocess.check_output([binary, "runs"], env=env, timeout=10)):
+                raise RuntimeError("Opening the model picker launched a turn")
             os.write(fd, b"f")
             expect(fd, b"Recent events")
             subprocess.check_output([binary, "--as", "worker", "start", "1"], env=env, timeout=10)

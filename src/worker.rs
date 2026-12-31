@@ -136,7 +136,10 @@ impl DispatchOptions {
     pub(crate) fn validate_model(&self) -> Result<()> {
         if let Some(m) = &self.model {
             ensure!(
-                !m.trim().is_empty() && !m.starts_with('-') && !m.contains(char::is_control),
+                !m.trim().is_empty()
+                    && m.len() <= 4096
+                    && !m.starts_with('-')
+                    && !m.contains(char::is_control),
                 "invalid worker model"
             );
             if self.backend == Backend::Opencode {

@@ -2,6 +2,7 @@ mod chrome;
 mod diff;
 mod launch;
 mod live;
+mod models;
 mod motion;
 mod palette;
 mod picker;
@@ -86,6 +87,7 @@ struct App {
     live: Option<live::Monitor>,
     picker: Option<Picker>,
     launcher: Option<Launcher>,
+    pick_only: bool,
     response: Option<Response>,
     notice: Option<String>,
     tab: usize,
@@ -274,7 +276,9 @@ impl App {
         if let Some(launcher) = &mut self.launcher {
             match launcher.input(client, key).await {
                 Outcome::Editing => (),
+                Outcome::Cancelled if self.pick_only => return Ok(false),
                 Outcome::Cancelled => self.launcher = None,
+                Outcome::Queued(_, _) if self.pick_only => return Ok(false),
                 Outcome::Queued(id, scope) => {
                     // The user may have edited the prefilled project or worker.
                     if let Some(scope) = scope {
@@ -422,13 +426,21 @@ impl App {
                 self.launcher = Some(Launcher::scoped(&self.workspace.scope));
                 return Ok(true);
             }
-            Char('d') if self.tab == 0 => {
+            Char('d' | 'm') if self.tab == 0 => {
                 match self
                     .current()
                     .context("Select an assigned task to dispatch")
                     .and_then(|row| Launcher::existing(row, &client.actor))
                 {
-                    Ok(form) => self.launcher = Some(form),
+                    Ok(mut form) => {
+                        if code == Char('m')
+                            && let Err(e) = form.models(client, true).await
+                        {
+                            self.notice = Some(clean(&e.to_string()));
+                            return Ok(true);
+                        }
+                        self.launcher = Some(form)
+                    }
                     Err(err) => self.notice = Some(err.to_string()),
                 }
                 return Ok(true);
@@ -571,6 +583,26 @@ impl ShutdownNotice {
 }
 
 pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool) -> Result<()> {
+    run_inner(home, actor, fullscreen, auto_start, None).await
+}
+
+pub async fn pick(
+    home: &Path,
+    actor: String,
+    auto_start: bool,
+    task: i64,
+    repo: &Path,
+) -> Result<()> {
+    run_inner(home, actor, false, auto_start, Some((task, repo))).await
+}
+
+async fn run_inner(
+    home: &Path,
+    actor: String,
+    fullscreen: bool,
+    auto_start: bool,
+    pick: Option<(i64, &Path)>,
+) -> Result<()> {
     let mut client = Client {
         home,
         actor,
@@ -587,6 +619,14 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
     // An open dashboard should respect an explicit stop from another client.
     client.auto_start = false;
     app.refresh(&client).await?;
+    if let Some((task, repo)) = pick {
+        let row = client.call(Command::Inspect { task }).await?;
+        let mut form = Launcher::existing(&row, &client.actor)?;
+        form.repository(repo)?;
+        form.models(&client, true).await?;
+        app.pick_only = true;
+        app.launcher = Some(form);
+    }
     let mut terminal = ratatui::try_init()?;
     let result = async {
         crossterm::execute!(

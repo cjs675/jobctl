@@ -1,6 +1,7 @@
 mod daemon;
 mod lifecycle;
 mod output;
+mod profile;
 mod review;
 mod store;
 mod theme;
@@ -161,6 +162,19 @@ struct Limits {
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
+    /// Diagnose the current repository, daemon and worker executables without starting them
+    #[serde(skip)]
+    Doctor {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Manage saved worker and model choices
+    Profile {
+        #[command(subcommand)]
+        action: profile::Profile,
+    },
+    #[command(skip)]
+    Catalog,
     #[command(flatten)]
     #[serde(skip)]
     Worktree(review::Action),
@@ -222,6 +236,12 @@ enum Command {
     #[serde(rename = "dispatch_v2", alias = "dispatch")]
     Dispatch {
         task: i64,
+        #[serde(skip)]
+        #[arg(long,conflicts_with_all=["backend","model","pick"])]
+        profile: Option<String>,
+        #[serde(skip)]
+        #[arg(long,conflicts_with_all=["backend","model","request_id"])]
+        pick: bool,
         #[command(flatten)]
         #[serde(flatten)]
         options: DispatchOptions,
@@ -331,7 +351,24 @@ async fn run() -> Result<()> {
         Command::Submit {
             report: Some(path), ..
         } => read_markdown("--report", path)?,
-        Command::Dispatch { options, .. } => options.resolve().await?,
+        Command::Dispatch {
+            options,
+            profile,
+            pick,
+            task,
+        } => {
+            if *pick {
+                ensure!(
+                    interactive && !json,
+                    "--pick requires an interactive terminal"
+                );
+                return ui::pick(&home, actor, !no_start, *task, &options.repo).await;
+            }
+            if let Some(name) = profile {
+                profile::resolve(&home, &actor, !no_start, name, options).await?;
+            }
+            options.resolve().await?;
+        }
         _ => {}
     }
     if let Some(key) = request_id {
@@ -343,6 +380,9 @@ async fn run() -> Result<()> {
             key,
             command: Box::new(command),
         };
+    }
+    if let Command::Doctor { repo } = command {
+        return profile::doctor(&home, &actor, &repo, json || !io::stdout().is_terminal()).await;
     }
     if let Command::Worktree(action) = command {
         return action
