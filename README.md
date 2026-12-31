@@ -4,7 +4,7 @@
 
 Coordinate coding agents from one terminal. Give each worker a Git worktree, follow live activity, answer questions, and review submissions. A local SQLite database keeps the history searchable.
 
-[Documentation](https://docs.jobctl.systems) · [First handoff](https://docs.jobctl.systems/quickstart) · [Worker backends](https://docs.jobctl.systems/workers) · [CLI reference](https://docs.jobctl.systems/cli)
+[Website](https://jobctl.systems) · [Documentation](https://docs.jobctl.systems) · [First handoff](https://docs.jobctl.systems/quickstart) · [Worker backends](https://docs.jobctl.systems/workers) · [CLI reference](https://docs.jobctl.systems/cli)
 
 ![Live view cycles through Mint, Dracula, Solarized Light and Gruvbox Dark as workers receive assignments and submit reports](docs/images/live.gif)
 

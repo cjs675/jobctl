@@ -16,6 +16,7 @@
   },
   "navbar": {
     "links": [
+      { "label": "jobctl.systems", "href": "https://jobctl.systems" },
       { "label": "GitHub", "href": "https://github.com/cjs675/jobctl" }
     ]
   }
