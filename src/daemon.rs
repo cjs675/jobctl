@@ -16,7 +16,16 @@ use tokio::{
 };
 
 type Reply = Result<Value, String>;
-type Envelope = (Arc<Request>, oneshot::Sender<Reply>);
+pub type Mailbox = mpsc::WeakSender<Envelope>;
+pub enum Envelope {
+    Client(Arc<Request>, oneshot::Sender<Reply>),
+    Update(
+        i64,
+        String,
+        crate::opencode::Progress,
+        oneshot::Sender<Result<(), String>>,
+    ),
+}
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 // One request per connection. Length prefix prevents unbounded reads.
@@ -82,24 +91,59 @@ pub async fn serve(home: &Path) -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<Envelope>(64);
     let (updates, watcher) = watch::channel(());
     // The store actor owns the only writer. SQLite never blocks Tokio's event loop.
+    let runtime = tokio::runtime::Handle::current();
+    let weak = tx.downgrade();
+    let spawn_jobs = move |jobs: Vec<crate::opencode::Run>| {
+        for job in jobs {
+            runtime.spawn(job.supervise(weak.clone()));
+        }
+    };
+    spawn_jobs(store.pending(true)?);
     let actor = std::thread::spawn(move || {
-        while let Some((request, reply)) = rx.blocking_recv() {
-            let result = store.handle(&request).map_err(|e| format!("{e:#}"));
-            if result.is_ok()
-                && matches!(
-                    request.command,
-                    Command::Assign { .. }
-                        | Command::Start { .. }
-                        | Command::Ask { .. }
-                        | Command::Answer { .. }
-                        | Command::Submit { .. }
-                        | Command::Revise { .. }
-                        | Command::Approve { .. }
-                )
-            {
-                updates.send_replace(());
+        while let Some(message) = rx.blocking_recv() {
+            match message {
+                Envelope::Client(request, reply) => {
+                    let result = store.handle(&request).map_err(|e| format!("{e:#}"));
+                    if result.is_ok()
+                        && matches!(
+                            request.command,
+                            Command::Dispatch { .. }
+                                | Command::Answer { .. }
+                                | Command::Revise { .. }
+                        )
+                    {
+                        match store.pending(false) {
+                            Ok(jobs) => spawn_jobs(jobs),
+                            Err(e) => eprintln!("could not claim jobs: {e:#}"),
+                        }
+                    }
+                    if result.is_ok()
+                        && matches!(
+                            request.command,
+                            Command::Assign { .. }
+                                | Command::Start { .. }
+                                | Command::Ask { .. }
+                                | Command::Answer { .. }
+                                | Command::Submit { .. }
+                                | Command::Revise { .. }
+                                | Command::Approve { .. }
+                                | Command::Dispatch { .. }
+                        )
+                    {
+                        updates.send_replace(());
+                    }
+                    let _ = reply.send(result);
+                }
+                Envelope::Update(task, id, progress, reply) => {
+                    let result = store
+                        .progress(task, &id, progress)
+                        .map_err(|e| format!("{e:#}"));
+                    if matches!(result, Ok(true)) {
+                        updates.send_replace(());
+                    }
+                    let _ = reply.send(result.map(|_| ()));
+                }
             }
-            let _ = reply.send(result);
         }
     });
     eprintln!("Relay listening on {}", socket.display());
@@ -126,6 +170,7 @@ pub async fn serve(home: &Path) -> Result<()> {
     fs::remove_file(socket)?;
     drop(tx);
     clients.shutdown().await;
+    // Supervisors hold weak senders, so an idle worker cannot stall shutdown.
     actor
         .join()
         .map_err(|_| anyhow::anyhow!("store actor failed"))?;
@@ -149,7 +194,7 @@ async fn handle(
         // Subscribe before reading so a commit between the read and sleep cannot be lost.
         updates.borrow_and_update();
         let (answer, rx) = oneshot::channel();
-        tx.send((req.clone(), answer))
+        tx.send(Envelope::Client(req.clone(), answer))
             .await
             .map_err(|_| anyhow::anyhow!("store unavailable"))?;
         let result = rx.await?;

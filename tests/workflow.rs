@@ -22,7 +22,11 @@ fn cli(home: &Path) -> Command {
 }
 
 fn start(home: &Path) -> Server {
-    let mut server = Server(cli(home).arg("serve").spawn().unwrap());
+    let mut cmd = cli(home);
+    if home.join("opencode").exists() {
+        cmd.env("PATH", format!("{}:/usr/bin:/bin", home.display()));
+    }
+    let mut server = Server(cmd.arg("serve").spawn().unwrap());
     for _ in 0..150 {
         assert!(server.0.try_wait().unwrap().is_none(), "daemon exited");
         if home.join("relay.sock").exists()
@@ -249,4 +253,121 @@ fn specs_are_copied_and_empty_assignments_roll_back() {
             .unwrap()
             .contains("Investigate")
     );
+}
+
+fn fixture(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = home.join("opencode");
+    std::fs::write(&fake, include_str!("fake_opencode.py")).unwrap();
+    std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for args in [
+        vec!["init", "-b", "main", "repo"],
+        vec![
+            "-C",
+            "repo",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .current_dir(home)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+}
+
+fn dispatch(h: &Path, id: &str, title: &str) -> std::path::PathBuf {
+    run(h, &["assign", "demo", &format!("worker-{id}"), title]);
+    let reply = run(
+        h,
+        &[
+            "dispatch",
+            id,
+            "--repo",
+            h.join("repo").to_str().unwrap(),
+            "--model",
+            "test/tiny",
+        ],
+    );
+    reply["worktree"].as_str().unwrap().into()
+}
+
+fn wait_phase(h: &Path, id: &str, phase: &str) {
+    for _ in 0..150 {
+        if run(h, &["runs", id])[0]["phase"] == phase {
+            return;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    panic!("expected {phase}, history {}", run(h, &["history", id]));
+}
+
+#[test]
+fn parallel_dispatch_routes_questions_and_failures() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let a = dispatch(h, "1", "Ask first");
+    let b = dispatch(h, "2", "Fail");
+    assert_ne!(a, b);
+    wait_phase(h, "1", "blocked");
+    wait_phase(h, "2", "failed");
+    assert_eq!(run(h, &["history", "2"])[2]["kind"], "failed");
+    assert!(
+        !cli(h)
+            .args(["dispatch", "1", "--repo", h.join("repo").to_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    run(h, &["answer", "1", "blue"]);
+    wait_phase(h, "1", "submitted");
+    run(h, &["revise", "1", "Add tests"]);
+    wait_phase(h, "1", "submitted");
+    let prompts = std::fs::read_to_string(a.join(".prompts")).unwrap();
+    assert_eq!(prompts.lines().count(), 3);
+    assert!(prompts.contains("blue") && prompts.contains("Add tests"));
+    let history = run(h, &["history", "1"]);
+    assert_eq!(history[6]["preview"], "Completed fixture");
+    assert_eq!(
+        run(h, &["recall", "demo", "private"]),
+        serde_json::json!([])
+    );
+    run(h, &["approve", "1", "Reviewed"]);
+    assert!(!h.join("repo/.prompts").exists());
+}
+
+#[test]
+fn restart_watches_without_resending() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let server = start(h);
+    let tree = dispatch(h, "1", "Wait");
+    wait_phase(h, "1", "watching");
+    drop(server);
+    std::fs::write(tree.join(".finish"), "").unwrap();
+    let _restarted = start(h);
+    wait_phase(h, "1", "submitted");
+    assert_eq!(
+        std::fs::read_to_string(tree.join(".prompts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(run(h, &["inbox"])[0]["kind"], "submitted");
 }

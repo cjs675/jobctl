@@ -1,4 +1,5 @@
 mod daemon;
+mod opencode;
 mod store;
 
 use anyhow::{Context, Result, ensure};
@@ -51,6 +52,19 @@ enum Command {
         #[arg(long,value_parser=read_markdown,value_name="FILE")]
         spec: Option<String>,
     },
+    /// Run an assigned task in a new OpenCode session and Git worktree
+    Dispatch {
+        task: i64,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Override the OpenCode default with provider/model
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(skip)]
+        base: String,
+    },
+    /// Inspect tracked OpenCode sessions and worktrees
+    Runs { task: Option<i64> },
     /// Begin an assigned task
     Start { task: i64 },
     /// Pause for a decision from the lead
@@ -90,7 +104,7 @@ async fn main() -> Result<()> {
     let Cli {
         home,
         actor,
-        command,
+        mut command,
     } = Cli::parse();
     let home = home
         .or_else(|| std::env::home_dir().map(|p| p.join(".relay")))
@@ -99,6 +113,11 @@ async fn main() -> Result<()> {
         return daemon::serve(&home).await;
     }
     ensure!(!actor.trim().is_empty(), "missing participant label");
+    if let Command::Dispatch { repo, base, .. } = &mut command {
+        *repo = PathBuf::from(opencode::git(repo, &["rev-parse", "--show-toplevel"]).await?)
+            .canonicalize()?;
+        *base = opencode::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    }
     let reply = daemon::call(&home, Request { actor, command }).await?;
     println!("{}", serde_json::to_string_pretty(&reply)?);
     Ok(())

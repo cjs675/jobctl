@@ -4,7 +4,7 @@ use rusqlite::{Connection, Params, Transaction, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub struct Store(Connection);
+pub struct Store(pub(crate) Connection);
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -12,10 +12,14 @@ impl Store {
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
         )?;
-        match db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
+        let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
+        match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1 => (),
+            1 | 2 => (),
             version => bail!("unsupported schema {version}"),
+        }
+        if version < 2 {
+            db.execute_batch(include_str!("../migrations/002.sql"))?;
         }
         Ok(Self(db))
     }
@@ -27,6 +31,10 @@ impl Store {
         let db = &self.0;
         match command {
             Serve => bail!("serve is a local command"),
+            Runs { task } => list(
+                db, "SELECT task_id,repo,base,branch,worktree,model,session,phase,updated_at FROM runs
+                     WHERE ?1 IS NULL OR task_id=?1 ORDER BY task_id DESC LIMIT 100", params![task],
+            ),
             Board { project } => list(
                 db,
                 "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
@@ -81,7 +89,11 @@ impl Store {
             }
             _ => {
                 let tx = self.0.transaction()?;
-                let result = apply(&tx, actor, command)?;
+                let result = if matches!(command, Dispatch { .. }) {
+                    crate::opencode::dispatch(&tx,request)?
+                } else {
+                    apply(&tx,actor,command)?
+                };
                 tx.commit()?;
                 Ok(result)
             }
@@ -213,6 +225,8 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         };
         ensure!(actor == expected, "expected participant {expected}");
         ensure!(current == from, "task is {current}, expected {from}");
+        let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id=? AND phase IN ('queued','preparing','watching'))",[id],|r|r.get(0))?;
+        ensure!(!active, "OpenCode owns this running task");
         tx.execute("UPDATE tasks SET state=? WHERE id=?", params![to, id])?;
         (id, kind, to, recipient, body)
     };
@@ -224,7 +238,11 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         "INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,?,?,?,?)",
         params![id, kind, actor, recipient, body],
     )?;
-    Ok(
-        json!({"task_id":id,"event_id":tx.last_insert_rowid(),"state":state,"kind":kind,"recipient":recipient}),
-    )
+    let event_id = tx.last_insert_rowid();
+    if matches!(c, Answer { .. } | Revise { .. }) {
+        tx.execute("UPDATE runs SET phase='queued',prompt_id='msg_'||lower(hex(randomblob(16))),
+                    input_event=?,updated_at=unixepoch() WHERE task_id=? AND phase IN ('submitted','blocked')",
+                   params![event_id,id])?;
+    }
+    Ok(json!({"task_id":id,"event_id":event_id,"state":state,"kind":kind,"recipient":recipient}))
 }
