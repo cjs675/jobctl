@@ -83,6 +83,8 @@ struct App {
     history: Vec<Value>,
     event: Value,
     scroll: u16,
+    preview_height: u16,
+    pending_g: bool,
     filter: String,
     editing: bool,
 }
@@ -194,22 +196,35 @@ impl App {
         Ok(())
     }
 
+    // Translate only after editable fields have handled the key literally.
+    fn navigation(&mut self, key: KeyEvent) -> Option<KeyCode> {
+        use KeyCode::*;
+        let prefix = std::mem::take(&mut self.pending_g);
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return match key.code {
+                Char('d' | 'f') => Some(PageDown),
+                Char('u' | 'b') => Some(PageUp),
+                _ => None,
+            };
+        }
+        Some(match key.code {
+            Char('g') if !prefix => {
+                self.pending_g = true;
+                return None;
+            }
+            Char('t') if prefix => Tab,
+            Char('T') if prefix => BackTab,
+            Char('h') => Left,
+            Char('j') => Down,
+            Char('k') => Up,
+            Char('l') => Right,
+            code => code,
+        })
+    }
+
     async fn input(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<bool> {
         use KeyCode::*;
         self.notice = None;
-        if let Some(live) = &mut self.live {
-            match key.code {
-                Char('q') => return Ok(false),
-                Char('v') => self.paused = !self.paused,
-                Char('f') | Esc => {
-                    self.live = None;
-                    self.refresh(client).await?;
-                }
-                Char('r') => live.refresh(client).await?,
-                _ => live.navigate(key.code),
-            }
-            return Ok(true);
-        }
         if let Some(form) = &mut self.response {
             match form.input(client, key).await {
                 respond::Outcome::Editing => (),
@@ -260,7 +275,28 @@ impl App {
             self.refresh(client).await?;
             return Ok(true);
         }
-        match key.code {
+        let Some(code) = self.navigation(key) else {
+            return Ok(true);
+        };
+        if let Some(live) = &mut self.live {
+            match code {
+                Char('q') => return Ok(false),
+                Char('v') => self.paused = !self.paused,
+                Char('f') | Esc => {
+                    self.live = None;
+                    self.refresh(client).await?;
+                }
+                Char('r') => live.refresh(client).await?,
+                _ => live.navigate(code),
+            }
+            return Ok(true);
+        }
+        let step = match key.code {
+            Char('d' | 'u') => self.preview_height.div_ceil(2).max(1),
+            Char('f' | 'b') => self.preview_height.max(1),
+            _ => 6,
+        };
+        match code {
             Char('q') => return Ok(false),
             Enter if self.tab != 2 => {
                 if self.response_hint(&client.actor).is_some() {
@@ -310,12 +346,13 @@ impl App {
             Tab => self.switch((self.tab + 1) % 3),
             BackTab => self.switch((self.tab + 2) % 3),
             Char(n @ '1'..='3') => self.switch((n as u8 - b'1') as usize),
-            Down | Up | Char('j' | 'k') => {
+            Down | Up | Char('g' | 'G') => {
                 let index = self.list.selected().unwrap_or(0);
-                let next = if matches!(key.code, Down | Char('j')) {
-                    index + 1
-                } else {
-                    index.saturating_sub(1)
+                let next = match code {
+                    Down => index + 1,
+                    Up => index.saturating_sub(1),
+                    Char('G') => self.rows.len().saturating_sub(1),
+                    _ => 0,
                 };
                 if next != index && next < self.rows.len() {
                     self.select(next);
@@ -325,7 +362,7 @@ impl App {
             }
             Left | Right if self.tab == 0 => {
                 if let Some(i) = self.event_index() {
-                    let i = if key.code == Left {
+                    let i = if code == Left {
                         i.saturating_sub(1)
                     } else {
                         (i + 1).min(self.history.len() - 1)
@@ -341,11 +378,11 @@ impl App {
                 return Ok(true);
             }
             PageDown | Char(' ') => {
-                self.scroll = self.scroll.saturating_add(6);
+                self.scroll = self.scroll.saturating_add(step);
                 return Ok(true);
             }
             PageUp => {
-                self.scroll = self.scroll.saturating_sub(6);
+                self.scroll = self.scroll.saturating_sub(step);
                 return Ok(true);
             }
             Home => {
@@ -463,6 +500,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
                 screen.invalidate();
                 match event::read()? {
                     Event::FocusLost => {
+                        app.pending_g = false;
                         shutdown = None;
                         focused = false;
                     }
@@ -472,6 +510,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
                         if key.code == KeyCode::Char('c')
                             && key.modifiers.contains(KeyModifiers::CONTROL)
                         {
+                            app.pending_g = false;
                             let now = Instant::now();
                             let confirmed = previous_notice
                                 .is_some_and(|n| n.error.is_none() && now < n.deadline);
@@ -512,6 +551,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
                         }
                     }
                     Event::Paste(text) => {
+                        app.pending_g = false;
                         shutdown = None;
                         if let Some(form) = &mut app.response {
                             form.paste(&text);
@@ -806,6 +846,7 @@ impl App {
             border = border.title_bottom(history);
         }
         let inner = border.inner(area);
+        self.preview_height = inner.height;
         let text = clean(self.event["body"].as_str().unwrap_or_default());
         let options = tui_markdown::Options::new(theme).table_width(inner.width);
         lines.extend(tui_markdown::from_str_with_options(&text, &options).lines);
@@ -908,6 +949,48 @@ mod tests {
         let mut swatches = cells.iter().filter(|c| c.symbol() == "█").peekable();
         assert!(swatches.peek().is_some());
         assert!(swatches.all(|c| !c.modifier.contains(Modifier::REVERSED)));
+    }
+
+    #[tokio::test]
+    async fn vim_keys_navigate_without_dispatching_or_editing_text() {
+        let home = tempfile::tempdir().unwrap();
+        let client = Client {
+            auto_start: false,
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let mut app = App {
+            tab: 2,
+            preview_height: 10,
+            ..App::default()
+        };
+        app.replace((1..=5).map(|task| json!({"task_id":task})).collect());
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        for (c, id) in [('j', 2), ('G', 5), ('k', 4), ('g', 4), ('g', 1)] {
+            app.input(&client, key(c)).await.unwrap();
+            assert_eq!(app.key(), Some(id));
+        }
+        app.tab = 0;
+        for (c, scroll) in [('d', 5), ('f', 15), ('u', 10), ('b', 0)] {
+            app.input(
+                &client,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL),
+            )
+            .await
+            .unwrap();
+            assert_eq!(app.scroll, scroll);
+            assert!(app.launcher.is_none() && app.live.is_none());
+        }
+        assert_eq!(app.navigation(key('h')), Some(KeyCode::Left));
+        assert_eq!(app.navigation(key('l')), Some(KeyCode::Right));
+        for (c, code) in [('t', KeyCode::Tab), ('T', KeyCode::BackTab)] {
+            assert_eq!(app.navigation(key('g')), None);
+            assert_eq!(app.navigation(key(c)), Some(code));
+        }
+        for c in "nhjklggGt".chars() {
+            app.input(&client, key(c)).await.unwrap();
+        }
+        assert!(screen(&mut app, 100, 30).contains("hjklggGt"));
     }
 
     #[tokio::test]

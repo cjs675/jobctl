@@ -56,11 +56,15 @@ impl Monitor {
     pub(super) fn navigate(&mut self, key: KeyCode) {
         use KeyCode::*;
         match key {
-            Down | Char('j') => self.offset += 1,
-            Up | Char('k') => self.offset = self.offset.saturating_sub(1),
-            PageDown => self.event_offset += self.page,
-            PageUp => self.event_offset = self.event_offset.saturating_sub(self.page),
-            Home => {
+            Down => self.offset += 1,
+            Up => self.offset = self.offset.saturating_sub(1),
+            Right | PageDown => self.event_offset += self.page,
+            Left | PageUp => self.event_offset = self.event_offset.saturating_sub(self.page),
+            Char('G') | End => {
+                self.offset = self.data.tasks.len();
+                self.event_offset = self.data.events.len();
+            }
+            Char('g') | Home => {
                 self.offset = 0;
                 self.event_offset = 0;
             }
@@ -269,7 +273,7 @@ impl Monitor {
             );
         }
         let hint = if area.width >= 86 {
-            "f/Esc back   ↑↓ tasks   PgUp/Dn events   Home latest   v motion   r refresh   q quit"
+            "f/Esc back   ↑↓/jk tasks   hl events   gg latest   v motion   r refresh   q quit"
         } else {
             "f back  ↑↓ tasks  PgDn log  v motion  q"
         };

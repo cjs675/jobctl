@@ -20,6 +20,11 @@ on:
     branches: [main]
     paths: *paths
   workflow_dispatch:
+    inputs:
+      package:
+        description: Build and verify release archives without creating a release
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       package:
@@ -30,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.package || false }}
   cancel-in-progress: true
 
 jobs:

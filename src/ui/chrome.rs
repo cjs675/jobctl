@@ -189,11 +189,11 @@ impl App {
             add("v", "motion");
         }
         if self.history.len() > 1 {
-            add("←→", "history");
+            add("←→/hl", "history");
         }
         add("Tab", "switch");
         if !self.rows.is_empty() {
-            add("↑↓", "move");
+            add("↑↓/jk", "move");
             add("PgUp/Dn", "scroll");
         }
         add("r", "refresh");

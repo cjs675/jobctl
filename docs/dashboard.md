@@ -30,8 +30,8 @@ The map covers the 100 newest open tasks. Counts reflect those tasks. The feed l
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or `k` / `j` | Scroll tasks |
-| PgUp / PgDn | Page through the event feed |
-| Home | Return both lists to the newest entries |
+| PgUp / PgDn or `h` / `l` | Page through the event feed |
+| Home or `gg` / End or `G` | Jump to the newest or oldest loaded entries in both lists |
 | `v` / `r` | Toggle motion or refresh now |
 | `f` or Esc | Return to the previous dashboard view |
 | `q` | Quit the client |
@@ -43,15 +43,20 @@ After an upgrade, [restart the daemon](/troubleshooting#daemon-unavailable) to u
 
 ## Keyboard shortcuts
 
+Vim keys work alongside the arrow keys. Type `gg` as two consecutive presses of **g**. In text fields and the task filter, letters stay literal. In the launch and response confirmation screens, use `j` and `k` to scroll.
+
 | Key | Action |
 | --- | --- |
 | `1` / `2` / `3`, Tab | Switch between Board, Inbox and Runs |
+| `gt` / `gT` | Next or previous tab |
 | `n` on Board | Create a task and launch it in a new worktree |
 | `d` on Board | Dispatch the selected assignment as its lead |
 | Enter on Board or Inbox | Answer a question or review a submission as the task lead |
 | ↑ / ↓ or `k` / `j` | Select a row |
-| ← / → | Browse the selected task’s event history on Board |
+| `gg` / `G` | Select the first or last visible result in the filtered list |
+| ← / → or `h` / `l` | Browse the selected task’s event history on Board |
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
+| Ctrl+U / Ctrl+D, Ctrl+B / Ctrl+F | Scroll the preview up or down by half a page or a full page |
 | PgUp / PgDn, Home | Scroll the preview or return to its start |
 | `t` | Open the theme picker |
 | `f` | Open the fullscreen live monitor |
@@ -65,7 +70,7 @@ One-shot commands like `jobctl board` print compact summaries in a terminal. Pip
 
 Press **n**, type a title and press **Enter** to review. By default, jobctl uses the current Git repository, the repository directory name as the project, OpenCode with its configured model and the worker label `opencode-worker`.
 
-- Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → to cycle through the eight worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
+- Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → or `h` / `l` to cycle through the eight worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
 - Set a repository path to target another checkout. Optionally enter a model or attach a Markdown spec. Relative paths start in the directory where you opened the dashboard. Ctrl+U clears the focused field.
 - Press **d** on an existing assigned task to choose its repository, backend and model. Its original assignment and spec stay intact.
 - Review the repository root and base commit. **y** queues the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.

@@ -227,8 +227,8 @@ impl Launcher {
         if let Some(review) = &mut self.review {
             match key.code {
                 Esc => self.review = None,
-                Up => review.scroll = review.scroll.saturating_sub(1),
-                Down => review.scroll = (review.scroll + 1).min(review.max_scroll),
+                Up | Char('k') => review.scroll = review.scroll.saturating_sub(1),
+                Down | Char('j') => review.scroll = (review.scroll + 1).min(review.max_scroll),
                 Char('y') => return self.dispatch(client).await,
                 _ => {}
             }
@@ -251,13 +251,13 @@ impl Launcher {
                 }
                 self.cursor = self.values[self.focus].len();
             }
-            Left | Right if self.focus == BACKEND => {
+            Left | Right | Char('h' | 'l') if self.focus == BACKEND => {
                 let backends = Backend::value_variants();
                 let i = backends
                     .iter()
                     .position(|b| *b == self.backend)
                     .unwrap_or(0);
-                let step = if key.code == Left {
+                let step = if matches!(key.code, Left | Char('h')) {
                     backends.len() - 1
                 } else {
                     1

@@ -101,8 +101,10 @@ impl Response {
         if self.confirming {
             match key.code {
                 Esc => self.confirming = false,
-                Up => self.scroll = self.scroll.saturating_sub(1),
-                Down => self.scroll = self.scroll.saturating_add(1).min(self.max_scroll),
+                Up | Char('k') => self.scroll = self.scroll.saturating_sub(1),
+                Down | Char('j') => {
+                    self.scroll = self.scroll.saturating_add(1).min(self.max_scroll)
+                }
                 Char('y') => return self.send(client).await,
                 _ => (),
             }
