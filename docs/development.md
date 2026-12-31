@@ -30,6 +30,14 @@ To verify packages without drafting a release, run [Rust CI](https://github.com/
 
 To test packaging locally, run `cargo +stable build --release --locked` followed by `python3 .github/scripts/package.py`. The archive lands in `target/dist/`. On Linux, run `bash packaging/linux.sh target/dist/jobctl-vX.Y.Z-linux-x86_64.tar.gz` with the actual archive name. With Docker available and only one build in that directory, run `bash .github/scripts/test_packages.sh` to test the installs.
 
+## Publish container images
+
+The [Container image workflow](https://github.com/cjs675/jobctl/actions/workflows/container.yml) runs when a stable release is published. Run it manually on `main` to rebuild the latest stable release. Drafts and prereleases do not trigger publication.
+
+Each native Linux runner verifies its release DEB against `SHA256SUMS`, builds the [image](https://github.com/cjs675/jobctl/blob/main/packaging/container/Dockerfile) and tests a handoff with a named volume across containers. The runner pushes its versioned architecture tag to GHCR. Once both pass, the workflow publishes the multi-platform version tag and `latest`, verifies both manifests and runs the versioned image.
+
+After the first upload, check package visibility and verify [the Docker instructions](/install#run-with-docker) with a signed-out client before announcing anonymous pulls.
+
 ## Test Linux package repositories
 
 Run [Linux repositories](https://github.com/cjs675/jobctl/actions/workflows/repositories.yml) manually on `main` to test the latest stable release. The workflow checks each DEB and RPM against `SHA256SUMS`, signs the APT and DNF repositories with a disposable key, then installs jobctl in clean Ubuntu 24.04, Debian 13 and Fedora containers on x86_64. Each container checks the version and starts and stops an isolated daemon.

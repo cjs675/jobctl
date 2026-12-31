@@ -1,6 +1,6 @@
 ---
 title: "Install jobctl"
-description: "Install on macOS or Linux with Homebrew, APT, DNF, pacman, a release archive or a source build."
+description: "Install with Homebrew, APT, DNF or pacman, run the container image, or use a release archive or source build."
 ---
 
 ## Install with Homebrew
@@ -26,6 +26,33 @@ jobctl
 ```
 
 If you’re switching from v0.1, press **Ctrl+C** in the old `jobctl serve` terminal after active turns finish. Keep the same `JOBCTL_HOME` to retain task history. Check `jobctl --version` and `jobctl daemon status` to compare the installed and running versions.
+
+## Run with Docker
+
+The [GitHub Container Registry image](https://github.com/users/cjs675/packages/container/package/jobctl) includes jobctl and Git for Linux on AMD64 and ARM64. Docker selects the architecture. Pin a release for repeatable installs or use `latest` for the current stable release.
+
+```sh
+image=ghcr.io/cjs675/jobctl:0.3.0
+docker pull "$image"
+docker run --rm "$image" --version
+docker run --rm --init -it "$image"
+```
+
+The last command opens a temporary dashboard. Press **q** to exit. Exiting removes this container, including its tasks and daemon.
+
+### Keep tasks between sessions
+
+Run the daemon in the foreground of a detached container. A named volume stores its private `JOBCTL_HOME` at `/data/jobctl`. Run all clients inside the same container.
+
+```sh
+docker run -d --name jobctl --init -v jobctl-data:/data "$image" serve
+docker exec jobctl jobctl assign demo worker-a "Investigate the balance cache"
+docker exec -it jobctl jobctl
+```
+
+Here **q** exits only the dashboard. Reopen it with `docker exec -it jobctl jobctl`. When idle, stop the daemon with `docker exec jobctl jobctl daemon stop`. Run `docker start jobctl` to resume. To upgrade, back up the volume, remove the stopped container with `docker rm jobctl` and repeat the detached launch with the new image and the same volume.
+
+The image runs as a non-root user. For [automatic dispatch](/worktrees), install the [worker CLIs](/workers) in a derived image. Supply credentials at runtime and authenticate before starting the daemon. Mount a dedicated, writable parent directory at `/work` so Git can create sibling worktrees alongside the checkout. Keep that mount path consistent on restart. A manual handoff needs no provider credentials.
 
 ## Linux package managers
 

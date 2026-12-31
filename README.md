@@ -19,6 +19,12 @@ jobctl
 
 On Linux, see [APT, DNF and pacman instructions](https://docs.jobctl.systems/install#linux-package-managers). You can also [download a release](https://github.com/cjs675/jobctl/releases/latest) or [build from source](https://docs.jobctl.systems/install#build-from-source).
 
+Try a temporary dashboard with [Docker](https://docs.jobctl.systems/install#run-with-docker) on Linux AMD64 or ARM64. Exiting removes this container and its history.
+
+```sh
+docker run --rm --init -it ghcr.io/cjs675/jobctl:0.3.0
+```
+
 The dashboard starts the daemon in the background. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission. **q** returns to your shell while workers continue. Press **Ctrl+C** twice to stop an idle daemon and exit.
 
 In v0.3.0 and later, press **Ctrl+P** for commands, **p** for projects, or **z** to focus on a task. The [dashboard](https://docs.jobctl.systems/dashboard) updates on changes. [Worker limits](https://docs.jobctl.systems/cli#worker-limits) default to four active turns and 32 waiting.
