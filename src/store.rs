@@ -104,6 +104,12 @@ impl Store {
         label(actor)?;
         let db = &self.db;
         match command {
+            Control{task,prompt,retry}=>{
+                // Only the store actor writes. Check the displayed attempt before transitioning.
+                let current:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id=? AND prompt_id=?)",params![task,prompt],|r|r.get(0))?;
+                ensure!(current,"Worker attempt changed. Inspect again.");
+                self.handle(&Request{actor:actor.clone(),command:if *retry {Retry{task:*task,confirm:true}}else{Cancel{task:*task}}})
+            }
             Catalog=>self.catalog(),
             Profile{action}=>self.profile(action),
             Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),

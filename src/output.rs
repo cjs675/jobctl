@@ -45,6 +45,105 @@ pub fn log_line(row: &Value) -> String {
     )
 }
 
+fn value(row: &Value, key: &str) -> String {
+    if row[key].is_null() {
+        "–".into()
+    } else {
+        field(row, key)
+    }
+}
+
+fn report(label: &str, data: &Value) {
+    if label == "Inspect" {
+        let get = |key: &str| value(data, key);
+        let status = if data["stalled"] == true {
+            " · quiet"
+        } else if data["cancel_requested"] == 1 && data["state"] == "running" {
+            " · cancelling"
+        } else {
+            ""
+        };
+        println!(
+            "#{}  {}  ·  {} / {}{}",
+            data["task_id"],
+            get("title"),
+            get("state"),
+            get("phase"),
+            status
+        );
+        println!("{}  {} → {}", get("project"), get("lead"), get("worker"));
+        if data["phase"].is_null() {
+            return;
+        }
+        println!(
+            "{}  {}  {}\n{}  {}\n{}",
+            get("backend"),
+            get("model"),
+            get("session"),
+            get("branch"),
+            get("base"),
+            get("worktree")
+        );
+        println!("Turn    Outcome      Queue ms   Run ms   Input   Output   USD");
+        for row in data["attempts"].as_array().into_iter().flatten() {
+            let v = |key: &str| value(row, key);
+            println!(
+                "{:<7} {:<12} {:>8} {:>8} {:>7} {:>8}   {}",
+                v("id"),
+                v("outcome"),
+                v("queue_ms"),
+                v("duration_ms"),
+                v("input_tokens"),
+                v("output_tokens"),
+                v("cost_usd")
+            );
+        }
+    } else if label == "Stats" {
+        let rows = data.as_array().unwrap();
+        println!("Worker statistics  ·  {} groups", rows.len());
+        for row in rows {
+            let v = |key: &str| value(row, key);
+            let group = if row.get("project").is_some() {
+                v("project")
+            } else {
+                format!("{} {}", v("backend"), field(row, "model"))
+            };
+            println!(
+                "{group}   {} turns · {} submitted · {} failed · {} cancelled · {} blocked · {} pending",
+                v("attempts"),
+                v("submitted"),
+                v("failed"),
+                v("cancelled"),
+                v("blocked"),
+                v("pending")
+            );
+            println!(
+                "  mean queue {} ms · run {} ms · {} in / {} out · USD {} ({} priced)",
+                v("avg_queue_ms"),
+                v("avg_duration_ms"),
+                v("input_tokens"),
+                v("output_tokens"),
+                v("cost_usd"),
+                v("priced_attempts")
+            );
+        }
+    } else if let Some(rows) = data.as_array() {
+        println!("Profiles  ·  {}", rows.len());
+        for row in rows {
+            println!(
+                "  {:<20} {:<10} {}",
+                field(row, "name"),
+                field(row, "backend"),
+                value(row, "model")
+            );
+        }
+    } else if data["removed"].is_string() {
+        println!("Removed {}", field(data, "removed"))
+    } else {
+        println!("Saved {}", field(data, "name"))
+    }
+}
+
 pub fn print(label: &str, reply: &Value, theme: Theme) {
     if label == "Logs" {
         for row in reply.as_array().unwrap() {
@@ -53,7 +152,7 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
         return;
     }
     if matches!(label, "Stats" | "Inspect" | "Profile") {
-        println!("{}", serde_json::to_string_pretty(reply).unwrap());
+        report(label, reply);
         return;
     }
     if label == "Worker" {

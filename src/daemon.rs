@@ -180,7 +180,10 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                     let before = store.db.total_changes();
                     let result = store.handle(&request).map_err(|e| format!("{e:#}"));
                     if result.is_ok()
-                        && let Command::Cancel { task } = request.command
+                        && let Command::Cancel { task }
+                        | Command::Control {
+                            task, retry: false, ..
+                        } = request.command
                         && let Some(cancel) = controls.remove(&task)
                     {
                         let _ = cancel.send(());
@@ -188,7 +191,8 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                     if result.is_ok()
                         && matches!(
                             request.command,
-                            Command::Retry { .. }
+                            Command::Control { .. }
+                                | Command::Retry { .. }
                                 | Command::Once { .. }
                                 | Command::Cancel { .. }
                                 | Command::Dispatch { .. }

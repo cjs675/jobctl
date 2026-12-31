@@ -37,6 +37,9 @@ impl Palette {
                 items.push(("model", "Choose worker model", "m", Char('m')));
             }
             if app.current().is_some() {
+                if app.tab == 2 {
+                    items.push(("inspect", "Inspect and manage worker", "Enter", Enter));
+                }
                 items.push(("diff", "Review worktree changes", "D", Char('D')));
             }
             if let Some(action) = app.response_hint(actor) {

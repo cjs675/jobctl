@@ -175,6 +175,12 @@ enum Command {
     },
     #[command(skip)]
     Catalog,
+    #[command(skip)]
+    Control {
+        task: i64,
+        prompt: String,
+        retry: bool,
+    },
     #[command(flatten)]
     #[serde(skip)]
     Worktree(review::Action),

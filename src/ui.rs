@@ -1,5 +1,6 @@
 mod chrome;
 mod diff;
+mod inspector;
 mod launch;
 mod live;
 mod models;
@@ -82,6 +83,7 @@ struct App {
     capacity: crate::store::Capacity,
     palette: Option<Palette>,
     diff: Option<diff::Diff>,
+    inspector: Option<inspector::Inspector>,
     theme: Theme,
     paused: bool,
     live: Option<live::Monitor>,
@@ -247,15 +249,22 @@ impl App {
     async fn input(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<bool> {
         use KeyCode::*;
         self.notice = None;
-        if let Some(view) = &mut self.diff {
-            match view.input(client, key.code).await {
+        let overlay = match (&mut self.inspector, &mut self.diff) {
+            (Some(view), _) => Some(view.input(client, key.code).await),
+            (_, Some(view)) => Some(view.input(client, key.code).await),
+            _ => None,
+        };
+        if let Some(result) = overlay {
+            match result {
                 Ok(None) => (),
                 Ok(Some(message)) => {
                     self.diff = None;
+                    self.inspector = None;
                     self.notice = (!message.is_empty()).then_some(message);
                 }
                 Err(e) => {
                     self.diff = None;
+                    self.inspector = None;
                     self.notice = Some(clean(&e.to_string()));
                 }
             }
@@ -380,7 +389,16 @@ impl App {
         };
         match code {
             Char('q') => return Ok(false),
-            Enter if self.tab != 2 => {
+            Enter if self.tab == 2 => {
+                if let Some(task) = self.key() {
+                    match inspector::Inspector::open(client, task).await {
+                        Ok(view) => self.inspector = Some(view),
+                        Err(e) => self.notice = Some(clean(&e.to_string())),
+                    }
+                }
+                return Ok(true);
+            }
+            Enter => {
                 if self.response_hint(&client.actor).is_some() {
                     self.response = Response::new(&self.event);
                 } else {
@@ -798,7 +816,7 @@ fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
                 "approved" => "✓ ",
                 "submitted" => "◆ ",
                 "blocked" | "question" => "? ",
-                "failed" => "× ",
+                "failed" | "cancelled" => "× ",
                 "assigned" => "○ ",
                 _ => "● ",
             }
@@ -846,6 +864,10 @@ impl App {
                 Paragraph::new("Resize to 42×13 or larger · q quits").fg(theme.muted),
                 area,
             );
+            return None;
+        }
+        if let Some(view) = &self.inspector {
+            view.draw(f, theme, actor);
             return None;
         }
         if let Some(view) = &mut self.diff {

@@ -1190,7 +1190,16 @@ fn lifecycle_attempts_cancel_retry_and_stats() {
     let other = launch(h, "claude", "Independent");
     wait_phase(h, &other, "submitted");
     assert!(failure(h, &["--as", "wrong", "cancel", &id]).contains("lead"));
-    run(h, &["cancel", &second]);
+    let stale = serde_json::json!({"actor":"codex","command":{"control":{"task":2,"prompt":"old","retry":false}}});
+    assert!(
+        dashboard_request(h, stale)
+            .unwrap_err()
+            .contains("attempt changed")
+    );
+    assert_eq!(run(h, &["runs", &second])[0]["phase"], "queued");
+    let prompt = run(h, &["inspect", &second])["prompt_id"].clone();
+    let control = serde_json::json!({"actor":"codex","command":{"control":{"task":2,"prompt":prompt,"retry":false}}});
+    dashboard_request(h, control).unwrap();
     wait_phase(h, &second, "cancelled");
     run(h, &["cancel", &id]);
     wait_phase(h, &id, "cancelled");
@@ -1238,11 +1247,36 @@ fn lifecycle_cancel_opencode() {
     let _server = start_with(h, &["--stall-after", "1"]);
     let tree = dispatch(h, "1", "Wait");
     wait_phase(h, "1", "watching");
+    let log = h.join("follow.jsonl");
+    let mut follower = cli(h)
+        .args(["--no-start", "logs", "1", "--follow"])
+        .stdout(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
     sleep(Duration::from_millis(1150));
     assert_eq!(run(h, &["inspect", "1"])["stalled"], true);
     run(h, &["cancel", "1"]);
     wait_phase(h, "1", "cancelled");
     assert!(tree.join(".interrupted").exists());
+    for _ in 0..100 {
+        if std::fs::read_to_string(&log).unwrap().contains("cancelled") {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    run(h, &["daemon", "stop"]);
+    assert!(follower.wait().unwrap().success());
+    let text = std::fs::read_to_string(log).unwrap();
+    let records = text
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(records.last().unwrap()["phase"], "cancelled");
+    assert!(
+        records
+            .windows(2)
+            .all(|w| w[0]["id"].as_i64() < w[1]["id"].as_i64())
+    );
 }
 
 #[test]

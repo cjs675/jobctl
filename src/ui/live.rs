@@ -157,10 +157,10 @@ impl Monitor {
             let state = field(task, "state");
             let phase = field(task, "phase");
             let working = state == "running";
-            let failed = state == "blocked" && phase == "failed";
-            let label = if failed {
-                "failed"
-            } else if working && matches!(phase.as_str(), "queued" | "preparing" | "watching") {
+            let stopped = matches!(phase.as_str(), "failed" | "cancelled");
+            let label = if (stopped && state == "blocked")
+                || (working && matches!(phase.as_str(), "queued" | "preparing" | "watching"))
+            {
                 &phase
             } else {
                 &state
@@ -171,7 +171,7 @@ impl Monitor {
             let project = field(task, "project");
             let backend = field(task, "backend");
             let route = format!("{} → {}", field(task, "lead"), field(task, "worker"));
-            let badge = if backend.is_empty() || (working && phase == "failed") {
+            let badge = if backend.is_empty() || (working && stopped) {
                 String::new()
             } else {
                 format!(" · {backend}")

@@ -194,9 +194,13 @@ impl App {
                 .is_some_and(|row| row["state"] == "assigned" && row["lead"] == actor)
             {
                 add("d", "dispatch");
+                add("m", "models");
             }
         } else if self.tab == 1 && !self.rows.is_empty() {
             add("a", "ack");
+        } else if self.tab == 2 && !self.rows.is_empty() {
+            add("Enter", "inspect");
+            add("D", "diff");
         }
         add("^P", "commands");
         add("f", "live");

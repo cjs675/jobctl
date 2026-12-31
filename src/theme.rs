@@ -98,7 +98,7 @@ impl Theme {
     pub fn tint(self, status: &str) -> Color {
         match status {
             "approved" | "submitted" | "answer" => self.ok,
-            "failed" => self.error,
+            "failed" | "cancelled" => self.error,
             "blocked" | "question" | "revision" => self.warning,
             "running" | "started" | "watching" => self.accent,
             _ => self.info,
