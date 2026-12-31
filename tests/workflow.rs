@@ -525,7 +525,9 @@ fn theme_selection_is_local_persistent_and_validated() {
     assert!(!h.join("jobctl.db").exists());
 }
 
-const CLI_WORKERS: [&str; 7] = ["codex", "agy", "claude", "hermes", "amp", "pi", "omp"];
+const CLI_WORKERS: [&str; 8] = [
+    "codex", "agy", "claude", "hermes", "amp", "pi", "omp", "copilot",
+];
 
 fn cli_fixture(h: &Path) {
     use std::os::unix::fs::PermissionsExt;
@@ -603,7 +605,7 @@ fn cli_workers_require_a_complete_successful_turn() {
     let h = dir.path();
     cli_fixture(h);
     let _server = start(h);
-    for backend in ["claude", "amp", "agy", "pi", "omp"] {
+    for backend in ["claude", "amp", "agy", "pi", "omp", "copilot"] {
         let id = launch(h, backend, "Wrong directory");
         wait_phase(h, &id, "failed");
         assert!(
@@ -1617,7 +1619,7 @@ fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let report = run(h, &["doctor", "--repo", path]);
     assert_eq!(report["workers"]["codex"]["limit"], 2);
     assert_eq!(report["workers"]["codex"]["available"], true);
-    assert_eq!(report["schema"], 9);
+    assert_eq!(report["schema"], 10);
     assert_eq!(report["database"]["status"], "ok");
     assert_eq!(report["database"]["journal_mode"], "wal");
     assert!(

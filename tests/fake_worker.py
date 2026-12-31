@@ -15,7 +15,7 @@ def option(name):
 
 backend = Path(sys.argv[0]).name
 args = sys.argv[1:]
-assert backend in ("agy", "codex", "claude", "hermes", "amp", "pi", "omp")
+assert backend in ("agy", "codex", "claude", "hermes", "amp", "pi", "omp", "copilot")
 assert not any("dangerously" in arg or "yolo" in arg for arg in args)
 if backend == "amp" and "threads" in args:
     assert "--mode" not in args
@@ -60,6 +60,17 @@ elif backend in ("pi", "omp"):
         emit(type="agent_end", messages=[partial], isTerminal=False, yielded=False)
         if prompt.endswith("Paused"):
             sys.exit(0)
+elif backend == "copilot":
+    assert option("--output-format") == "json"
+    assert "--allow-all-tools" in args and "--allow-all-paths" in args
+    assert "--no-ask-user" in args and "--allow-all-urls" not in args
+    resumed = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--resume=")), None)
+    cwd = Path.cwd().parent if prompt.endswith("Wrong directory") else Path.cwd()
+    if resumed:
+        emit(type="session.resume", data={"context": {"cwd": str(cwd)}})
+    else:
+        emit(type="session.start", data={"sessionId": session, "context": {"cwd": str(cwd)}})
+    emit(type="assistant.message", data={"phase": "final_answer", "content": "private intermediate"})
 else:
     if backend == "agy":
         assert "--sandbox" in args and option("--mode") == "accept-edits"
@@ -139,6 +150,11 @@ elif backend in ("pi", "omp"):
             emit(type="agent_settled", aborted=prompt.endswith("Aborted"))
     else:
         emit(type="agent_end", messages=[partial, final], isTerminal=True, yielded=True)
+elif backend == "copilot":
+    emit(type="assistant.message", data={"content": "", "toolRequests": [{"name": "bash"}]})
+    emit(type="tool.execution_complete", data={"success": not failed})
+    emit(type="assistant.message", data={"phase": "final_answer", "content": reply})
+    emit(type="result", sessionId=session, exitCode=int(failed), usage={"premiumRequests": 1})
 else:
     emit(type="result", session_id=session, subtype="error" if failed else "success",
          is_error=failed, result=reply)

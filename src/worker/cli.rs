@@ -29,6 +29,9 @@ fn assistant_text(backend: Backend, kind: &str, event: &Value) -> bool {
                 })
         }
         (Backend::Hermes, "text") => text(&event["text"]),
+        (Backend::Copilot, "assistant.message") => {
+            event["data"]["phase"] == "final_answer" && text(&event["data"]["content"])
+        }
         (Backend::Agy, "step_update") => text(&event["step_update"]["text_delta"]),
         _ => false,
     }
@@ -178,6 +181,25 @@ impl Run {
                 }
                 prompt
             }
+            Backend::Copilot => {
+                // Non-interactive runs deny unapproved tools, so grant tools and
+                // paths for this run only. URLs stay denied; --no-ask-user keeps
+                // questions textual instead of pausing for a person.
+                cmd.args([
+                    "--output-format",
+                    "json",
+                    "--allow-all-tools",
+                    "--allow-all-paths",
+                    "--no-ask-user",
+                ]);
+                if !self.model.is_empty() {
+                    cmd.arg("--model").arg(&self.model);
+                }
+                if !self.session.is_empty() {
+                    cmd.arg(format!("--resume={}", self.session));
+                }
+                prompt
+            }
             Backend::Opencode => unreachable!(),
         };
         Ok((cmd, input, last_message))
@@ -276,6 +298,46 @@ impl Run {
                         ensure!(
                             started && !completed && !response.is_empty(),
                             "Pi settled without a final reply"
+                        );
+                        completed = true;
+                    }
+                    (Backend::Copilot, "session.start") => {
+                        ensure!(!started && !completed, "unexpected second session");
+                        self.check_cwd(&event["data"]["context"])?;
+                        self.identify(tx, &event["data"]["sessionId"]).await?;
+                        started = true;
+                    }
+                    (Backend::Copilot, "session.resume") => {
+                        ensure!(!started && !completed, "unexpected second session");
+                        ensure!(
+                            !self.session.is_empty(),
+                            "unexpected Copilot resume without a session"
+                        );
+                        self.check_cwd(&event["data"]["context"])?;
+                        let session = Value::String(self.session.clone());
+                        self.identify(tx, &session).await?;
+                        started = true;
+                    }
+                    (Backend::Copilot, "assistant.message") => {
+                        if event["data"]["phase"] == "final_answer"
+                            && let Some(text) = event["data"]["content"].as_str()
+                            && !text.is_empty()
+                        {
+                            response = text.to_owned();
+                        }
+                    }
+                    (Backend::Copilot, "tool.execution_complete") => {
+                        ensure!(started && !completed, "unexpected tool completion");
+                        self.record(tx, Progress::ToolCompleted).await?;
+                    }
+                    (Backend::Copilot, "result") => {
+                        ensure!(started && !completed, "unexpected result");
+                        if let Some(id) = event["sessionId"].as_str() {
+                            ensure!(id == self.session, "session ID changed");
+                        }
+                        ensure!(
+                            event["exitCode"] == 0,
+                            "turn failed, check Copilot login and model"
                         );
                         completed = true;
                     }

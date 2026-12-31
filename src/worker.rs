@@ -61,6 +61,7 @@ pub enum Backend {
     Amp,
     Pi,
     Omp,
+    Copilot,
 }
 
 impl Backend {
@@ -74,6 +75,7 @@ impl Backend {
             Self::Amp => "amp",
             Self::Pi => "pi",
             Self::Omp => "omp",
+            Self::Copilot => "copilot",
         }
     }
 }

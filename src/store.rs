@@ -6,7 +6,7 @@ use std::path::Path;
 
 mod backup;
 
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 pub struct Store {
     pub(crate) db: Connection,
@@ -72,6 +72,9 @@ impl Store {
         }
         if version < 9 {
             db.execute_batch(include_str!("../migrations/009.sql"))?;
+        }
+        if version < 10 {
+            db.execute_batch(include_str!("../migrations/010.sql"))?;
         }
         db.execute_batch(
             "CREATE TEMP TABLE backend_caps(backend TEXT PRIMARY KEY, slots INTEGER NOT NULL)",

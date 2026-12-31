@@ -412,6 +412,7 @@ impl Launcher {
                     REPO => "Path to a Git checkout · ~ supported",
                     MODEL if self.backend == Backend::Amp => "Optional Amp agent mode",
                     MODEL if self.backend == Backend::Opencode => "Optional provider/model",
+                    MODEL if self.backend == Backend::Copilot => "Optional Copilot model or auto",
                     WORKER => "Inbox label for this worker",
                     SPEC => "Optional path to a Markdown file",
                     _ => "Only committed files enter the tree",
