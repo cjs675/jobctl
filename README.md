@@ -17,7 +17,7 @@ brew install cjs675/tap/jobctl
 jobctl
 ```
 
-You can also [download a release](https://github.com/cjs675/jobctl/releases/latest) or [build from source](https://docs.jobctl.systems/install#build-from-source).
+On Linux, see [APT, DNF and pacman instructions](https://docs.jobctl.systems/install#linux-package-managers). You can also [download a release](https://github.com/cjs675/jobctl/releases/latest) or [build from source](https://docs.jobctl.systems/install#build-from-source).
 
 The dashboard starts the daemon in the background. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission. **q** returns to your shell while workers continue. Press **Ctrl+C** twice to stop an idle daemon and exit.
 

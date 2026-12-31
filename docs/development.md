@@ -23,9 +23,12 @@ Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixture
 
 1. Check that the version in `Cargo.toml` and `Cargo.lock` is ready and the corresponding `vX.Y.Z` tag is unused.
 2. Run [Release](https://github.com/cjs675/jobctl/actions/workflows/release.yml) on `main`. Each runner repeats the Rust checks, builds a release archive and tests a manual handoff and search using the extracted binary.
-3. Once all four runners pass, the final job creates a draft at the tested commit with four archives and `SHA256SUMS`. Review the notes, commit and [downloads](/install) before publishing the draft on GitHub.
+3. On Linux, the workflow uses a checksum-pinned nFPM binary to build DEB and RPM packages for both architectures and a pacman package for x86_64. Containers install the packages on Ubuntu, Fedora and Arch Linux and check the installed CLI with a temporary task.
+4. Once all four runners pass, the final job creates a draft at the tested commit with four archives, five packages and `SHA256SUMS`. Review the notes, commit and [downloads](/install) before publishing the draft on GitHub.
 
-To test packaging locally, run `cargo +stable build --release --locked` followed by `python3 .github/scripts/package.py`. The archive lands in `target/dist/`.
+To verify packages without drafting a release, run [Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) manually with the package option enabled. The workflow uploads artifacts for three days.
+
+To test packaging locally, run `cargo +stable build --release --locked` followed by `python3 .github/scripts/package.py`. The archive lands in `target/dist/`. On Linux, run `bash packaging/linux.sh target/dist/jobctl-vX.Y.Z-linux-x86_64.tar.gz` with the actual archive name. With Docker available and only one build in that directory, run `bash .github/scripts/test_packages.sh` to test the installs.
 
 ## Documentation checks
 

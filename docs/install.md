@@ -1,6 +1,6 @@
 ---
 title: "Install jobctl"
-description: "Install on macOS or Linux with Homebrew, a verified release archive or a source build."
+description: "Install on macOS or Linux with Homebrew, APT, DNF, pacman, a release archive or a source build."
 ---
 
 ## Install with Homebrew
@@ -26,6 +26,72 @@ jobctl
 ```
 
 If you’re switching from v0.1, press **Ctrl+C** in the old `jobctl serve` terminal after active turns finish. Keep the same `JOBCTL_HOME` to retain task history. Check `jobctl --version` and `jobctl daemon status` to compare the installed and running versions.
+
+## Linux package managers
+
+Use a local package to let APT, DNF or pacman track the installed files and dependencies. This installs `/usr/bin/jobctl`. It does not add a software repository or enable automatic jobctl updates.
+
+Check your architecture and glibc version first.
+
+```sh
+uname -m
+getconf GNU_LIBC_VERSION
+```
+
+The prebuilt Linux binaries require **glibc 2.39 or newer**. On older systems or musl, [build from source](#build-from-source).
+
+| Package manager | x86_64 | aarch64 |
+| --- | --- | --- |
+| Debian / Ubuntu (APT) | `amd64.deb` | `arm64.deb` |
+| Fedora (DNF) | `x86_64.rpm` | `aarch64.rpm` |
+| Arch Linux (pacman) | `x86_64.pkg.tar.zst` | — |
+
+### Get a package
+
+**For v0.2.0**, GitHub provides Linux archives only. To turn one into a local package, download the matching [Linux archive and SHA256SUMS](https://github.com/cjs675/jobctl/releases/tag/v0.2.0) into a fresh directory. Open that directory and run the commands below with Bash, Git, curl and tar installed. The [packaging script](https://github.com/cjs675/jobctl/blob/main/packaging/linux.sh) downloads and verifies nFPM, then writes packages beside the archive. Run it as your regular user.
+
+```bash
+version=0.2.0
+arch=$(uname -m)
+if [ "$arch" = aarch64 ]; then arch=arm64; fi
+archive="jobctl-v$version-linux-$arch.tar.gz"
+awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum -c - &&
+  git clone --depth 1 https://github.com/cjs675/jobctl.git jobctl-src &&
+  bash jobctl-src/packaging/linux.sh "$archive"
+```
+
+**For [releases](https://github.com/cjs675/jobctl/releases) with native packages**, skip the conversion. Download one package and `SHA256SUMS` from the same release into a fresh directory. Open that directory and run the following commands. Replace `X.Y.Z` with the release number without the leading `v`.
+
+```sh
+version=X.Y.Z
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Continue only if the downloaded file prints `OK`. In the same terminal, run the install command for your distribution.
+
+### Install with APT
+
+```sh
+sudo apt install "./jobctl_${version}-1_$(dpkg --print-architecture).deb"
+```
+
+### Install with DNF
+
+```sh
+sudo dnf install "./jobctl-${version}-1.$(uname -m).rpm"
+```
+
+### Install with pacman
+
+```sh
+sudo pacman -U "./jobctl-${version}-1-x86_64.pkg.tar.zst"
+```
+
+### Verify, upgrade or remove
+
+Run `command -v jobctl` and `jobctl --version` as your regular user. If you see an older version, check whether a previous Cargo or Homebrew install appears earlier on your `PATH`.
+
+To upgrade, let workers finish, run `jobctl daemon stop`, then repeat the install with the newer package. To uninstall, stop the daemon and run `sudo apt remove jobctl`, `sudo dnf remove jobctl` or `sudo pacman -R jobctl`. Your task history stays in `JOBCTL_HOME` (default `~/.jobctl`).
 
 ## Choose an archive
 
