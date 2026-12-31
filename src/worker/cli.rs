@@ -24,7 +24,7 @@ impl Run {
             .context("worker exceeded one hour")?
     }
 
-    async fn stream(&mut self, tx: &Mailbox) -> Result<Progress> {
+    fn invocation(&self) -> Result<(Command, String, Option<tempfile::NamedTempFile>)> {
         let mut cmd = Command::new(self.backend.name());
         cmd.current_dir(&self.tree)
             .kill_on_drop(true)
@@ -73,11 +73,71 @@ impl Run {
                 }
                 format!("{}\n", json!({"event":"user","message":{"content":prompt}}))
             }
+            Backend::Claude | Backend::Hermes => {
+                if self.backend == Backend::Claude {
+                    cmd.args([
+                        "--print",
+                        "--verbose",
+                        "--output-format",
+                        "stream-json",
+                        "--permission-mode",
+                        "acceptEdits",
+                    ]);
+                } else {
+                    cmd.args([
+                        "chat",
+                        "--query-file",
+                        "-",
+                        "--format",
+                        "stream-json",
+                        "--in",
+                    ])
+                    .arg(&self.tree);
+                }
+                if !self.model.is_empty() {
+                    cmd.arg("--model").arg(&self.model);
+                }
+                if !self.session.is_empty() {
+                    cmd.arg("--resume").arg(&self.session);
+                }
+                prompt
+            }
+            Backend::Amp => {
+                cmd.args(["--execute", "--stream-json", "--stream-json-input"]);
+                if self.session.is_empty() {
+                    cmd.args([
+                        "--executor",
+                        "local",
+                        "--visibility",
+                        "private",
+                        "--no-archive-after-execute",
+                    ]);
+                    if !self.model.is_empty() {
+                        cmd.arg("--mode").arg(&self.model);
+                    }
+                } else {
+                    // Amp retains the selected mode on the thread.
+                    cmd.args(["threads", "continue"]).arg(&self.session);
+                }
+                format!(
+                    "{}\n",
+                    json!({"type":"user","message":{"role":"user",
+                    "content":[{"type":"text","text":prompt}]}})
+                )
+            }
             Backend::Opencode => unreachable!(),
         };
-        let mut child = cmd
-            .spawn()
-            .context("cannot start worker, check the daemon's PATH")?;
+        Ok((cmd, input, last_message))
+    }
+
+    async fn stream(&mut self, tx: &Mailbox) -> Result<Progress> {
+        let (mut cmd, input, last_message) = self.invocation()?;
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "cannot start worker, check `{} --help` on the daemon's PATH",
+                self.backend.name()
+            )
+        })?;
         let mut stdout = BufReader::new(child.stdout.take().context("missing stdout")?);
         let mut stdin = child.stdin.take().context("missing stdin")?;
         // Drain stdout concurrently. Large specifications may fill a pipe before initialization.
@@ -108,29 +168,57 @@ impl Run {
                     continue;
                 }
                 let event: Value = serde_json::from_slice(&line).context("invalid CLI event")?;
-                let kind = event[if self.backend == Backend::Codex {
-                    "type"
-                } else {
+                let kind = event[if self.backend == Backend::Agy {
                     "event"
+                } else {
+                    "type"
                 }]
                 .as_str()
                 .context("missing CLI event type")?;
                 match (self.backend, kind) {
                     (Backend::Codex, "thread.started") | (Backend::Agy, "init") => {
                         ensure!(!started && !completed, "unexpected second session");
-                        let field = if self.backend == Backend::Codex {
-                            "thread_id"
+                        let id = if self.backend == Backend::Codex {
+                            &event["thread_id"]
                         } else {
-                            if let Some(cwd) = event["init"]["cwd"].as_str() {
-                                ensure!(
-                                    std::path::Path::new(cwd).canonicalize()? == self.tree,
-                                    "incorrect agy session worktree"
-                                );
-                            }
-                            "conversation_id"
+                            self.check_cwd(&event["init"])?;
+                            &event["conversation_id"]
                         };
-                        self.identify(tx, &event[field]).await?;
+                        self.identify(tx, id).await?;
                         started = true;
+                    }
+                    (Backend::Claude | Backend::Amp | Backend::Hermes, "system")
+                        if event["subtype"] == "init" =>
+                    {
+                        ensure!(!started && !completed, "unexpected second session");
+                        self.check_cwd(&event)?;
+                        // Hermes can emit init before its gateway assigns the ID.
+                        if self.backend != Backend::Hermes || event["session_id"] != "" {
+                            self.identify(tx, &event["session_id"]).await?;
+                        }
+                        started = true;
+                    }
+                    (Backend::Claude | Backend::Amp | Backend::Hermes, "result") => {
+                        ensure!(started && !completed, "unexpected result");
+                        let reply = if self.backend == Backend::Hermes {
+                            ensure!(
+                                event["exit_code"] == 0 && event["error"].is_null(),
+                                "turn failed, check Hermes provider and model"
+                            );
+                            &event["text"]
+                        } else {
+                            ensure!(
+                                event["subtype"] == "success" && event["is_error"] == false,
+                                "turn failed, check worker login and configuration"
+                            );
+                            &event["result"]
+                        };
+                        if self.session.is_empty() {
+                            self.identify(tx, &event["session_id"]).await?;
+                        }
+                        ensure!(event["session_id"] == self.session, "session ID changed");
+                        response = reply.as_str().context("missing response")?.to_owned();
+                        completed = true;
                     }
                     (Backend::Codex, "turn.failed") => {
                         bail!("turn failed, check Codex login and model")
@@ -184,12 +272,24 @@ impl Run {
         Progress::reply(&response)
     }
 
+    fn check_cwd(&self, init: &Value) -> Result<()> {
+        if let Some(cwd) = init["cwd"].as_str() {
+            ensure!(
+                std::path::Path::new(cwd).canonicalize()? == self.tree,
+                "incorrect {} session worktree",
+                self.backend.name()
+            );
+        }
+        Ok(())
+    }
+
     async fn identify(&mut self, tx: &Mailbox, value: &Value) -> Result<()> {
         let id = value.as_str().context("missing CLI session ID")?;
         ensure!(
             !id.is_empty()
                 && id.len() <= 128
                 && !id.starts_with('-')
+                && !id.eq_ignore_ascii_case("latest")
                 && id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),

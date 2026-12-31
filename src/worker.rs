@@ -55,6 +55,10 @@ pub enum Backend {
     Opencode,
     Agy,
     Codex,
+    #[value(alias = "claude-code")]
+    Claude,
+    Hermes,
+    Amp,
 }
 
 impl Backend {
@@ -63,6 +67,9 @@ impl Backend {
             Self::Opencode => "opencode",
             Self::Agy => "agy",
             Self::Codex => "codex",
+            Self::Claude => "claude",
+            Self::Hermes => "hermes",
+            Self::Amp => "amp",
         }
     }
 }
@@ -305,7 +312,7 @@ impl Run {
         }
         match self.backend {
             Backend::Opencode => self.opencode_turn(tx).await,
-            Backend::Agy | Backend::Codex => self.cli_turn(tx).await,
+            _ => self.cli_turn(tx).await,
         }
     }
 

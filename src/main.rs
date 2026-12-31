@@ -86,7 +86,7 @@ enum Command {
         )]
         #[serde(default)]
         backend: worker::Backend,
-        /// Model accepted by the worker CLI (provider/model for OpenCode)
+        /// Worker model (OpenCode provider/model, Amp agent mode)
         #[arg(long)]
         model: Option<String>,
         #[arg(skip)]

@@ -4,37 +4,70 @@ import json
 from pathlib import Path
 import sys
 
+
 def emit(**event):
     print(json.dumps(event), flush=True)
+
 
 def option(name):
     return args[args.index(name) + 1]
 
+
 backend = Path(sys.argv[0]).name
 args = sys.argv[1:]
-assert backend in ("agy", "codex")
-assert not any("dangerously" in arg for arg in args)
-assert option("--model") == "tiny"
+assert backend in ("agy", "codex", "claude", "hermes", "amp")
+assert not any("dangerously" in arg or "yolo" in arg for arg in args)
+if backend == "amp" and "threads" in args:
+    assert "--mode" not in args
+else:
+    assert option("--mode" if backend == "amp" else "--model") == "tiny"
 assert Path(".git").is_file()
 session = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+prompt = sys.stdin.read()
+resumed = option("--resume") if "--resume" in args else None
 if backend == "codex":
     assert args[0] == "exec" and args[-1] == "-" and "--json" in args
     assert option("--sandbox") == "workspace-write"
     resumed = option("resume") if "resume" in args else None
-    prompt = sys.stdin.read()
     emit(type="thread.started", thread_id=session)
     emit(type="turn.started")
     emit(type="item.completed", item={"type": "agent_message", "text": "private intermediate"})
+elif backend == "hermes":
+    assert args[0] == "chat" and option("--query-file") == "-"
+    assert option("--format") == "stream-json" and Path(option("--in")) == Path.cwd()
+    session = "20261230_120000_a1b2c3"
+    emit(type="system", subtype="init", session_id="")
+    emit(type="text", text="private intermediate")
 else:
-    assert "--sandbox" in args and option("--mode") == "accept-edits"
-    assert option("--input-format") == option("--output-format") == "stream-json"
-    resumed = option("--conversation") if "--conversation" in args else None
-    line = json.loads(sys.stdin.read())
-    assert line["event"] == "user"
-    prompt = line["message"]["content"]
+    if backend == "agy":
+        assert "--sandbox" in args and option("--mode") == "accept-edits"
+        assert option("--input-format") == option("--output-format") == "stream-json"
+        resumed = option("--conversation") if "--conversation" in args else None
+        line = json.loads(prompt)
+        assert line["event"] == "user"
+        prompt = line["message"]["content"]
+    elif backend == "amp":
+        assert "--execute" in args and "--stream-json" in args and "--stream-json-input" in args
+        session = "T-" + session
+        if "threads" in args:
+            assert args[args.index("threads") + 1] == "continue"
+            resumed = option("continue")
+        else:
+            assert option("--visibility") == "private" and option("--executor") == "local"
+        line = json.loads(prompt)
+        assert line["type"] == "user" and line["message"]["role"] == "user"
+        prompt = line["message"]["content"][0]["text"]
+    else:
+        assert "--print" in args and "--verbose" in args
+        assert option("--output-format") == "stream-json"
+        assert option("--permission-mode") == "acceptEdits"
     cwd = Path.cwd().parent if prompt.endswith("Wrong directory") else Path.cwd()
-    emit(event="init", conversation_id=session, init={"cwd": str(cwd)})
-    emit(event="step_update", step_update={"text_delta":"private intermediate"})
+    if backend == "agy":
+        emit(event="init", conversation_id=session, init={"cwd": str(cwd)})
+        emit(event="step_update", step_update={"text_delta": "private intermediate"})
+    else:
+        emit(type="system", subtype="init", session_id=session, cwd=str(cwd))
+        emit(type="assistant", message={"content": "private intermediate"})
 
 assert resumed == (session if Path(".prompts").exists() else None)
 assert "never push" in prompt and prompt not in args
@@ -47,17 +80,22 @@ if prompt.endswith("Malformed"):
 if prompt.endswith("Incomplete"):
     sys.exit(0)
 if prompt.endswith("Wrong session"):
-    session = "0199a213-81c0-7800-8aa1-bbab2a035a54"
+    session = "0199a213-81c0-7800-8aa1-bbab2a035a54" if backend != "hermes" else "latest"
     if backend == "codex":
-        emit(type="thread.started",thread_id=session)
+        emit(type="thread.started", thread_id=session)
 reply = "BLOCKED: choose color" if prompt.endswith("Ask first") else "Completed " + backend
 failed = prompt.endswith("Fail")
 if backend == "codex":
-    emit(type="item.completed",item={"type":"agent_message","text":reply})
+    emit(type="item.completed", item={"type": "agent_message", "text": reply})
     Path(option("--output-last-message")).write_text(reply)
     emit(type="turn.failed" if failed else "turn.completed")
+elif backend == "agy":
+    emit(event="result", result={"status": "ERROR" if failed else "SUCCESS",
+                                 "response": reply, "conversation_id": session})
+elif backend == "hermes":
+    emit(type="result", session_id=session, exit_code=int(failed), text=reply)
 else:
-    emit(event="result",result={"status":"ERROR" if failed else "SUCCESS",
-                               "response":reply, "conversation_id":session})
+    emit(type="result", session_id=session, subtype="error" if failed else "success",
+         is_error=failed, result=reply)
 if prompt.endswith("Exit error"):
     sys.exit(1)

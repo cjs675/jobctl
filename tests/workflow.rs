@@ -464,7 +464,7 @@ fn theme_selection_is_local_persistent_and_validated() {
 fn cli_fixture(h: &Path) {
     use std::os::unix::fs::PermissionsExt;
     fixture(h);
-    for backend in ["codex", "agy"] {
+    for backend in ["codex", "agy", "claude", "hermes", "amp"] {
         let fake = h.join(backend);
         std::fs::write(&fake, include_str!("fake_worker.py")).unwrap();
         std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -497,6 +497,9 @@ fn cli_workers_resume_exact_sessions_across_restarts() {
     cli_fixture(h);
     let server = start(h);
     let jobs = [
+        ("claude", launch(h, "claude", "Ask first")),
+        ("hermes", launch(h, "hermes", "Ask first")),
+        ("amp", launch(h, "amp", "Ask first")),
         ("agy", launch(h, "agy", "Ask first")),
         ("codex", launch(h, "codex", "Ask first")),
     ];
@@ -508,7 +511,12 @@ fn cli_workers_resume_exact_sessions_across_restarts() {
     for (backend, id) in jobs {
         let status = run(h, &["runs", &id]);
         assert_eq!(status[0]["backend"], backend);
-        assert_eq!(status[0]["session"], "0199a213-81c0-7800-8aa1-bbab2a035a53");
+        let expected = match backend {
+            "amp" => "T-0199a213-81c0-7800-8aa1-bbab2a035a53",
+            "hermes" => "20261230_120000_a1b2c3",
+            _ => "0199a213-81c0-7800-8aa1-bbab2a035a53",
+        };
+        assert_eq!(status[0]["session"], expected);
         run(h, &["answer", &id, "blue"]);
         wait_phase(h, &id, "submitted");
         run(h, &["revise", &id, "Add tests"]);
@@ -535,15 +543,17 @@ fn cli_workers_require_a_complete_successful_turn() {
     let h = dir.path();
     cli_fixture(h);
     let _server = start(h);
-    let id = launch(h, "agy", "Wrong directory");
-    wait_phase(h, &id, "failed");
-    assert!(
-        run(h, &["history", &id])[2]["preview"]
-            .as_str()
-            .unwrap()
-            .contains("incorrect agy session worktree")
-    );
-    for backend in ["codex", "agy"] {
+    for backend in ["claude", "amp", "agy"] {
+        let id = launch(h, backend, "Wrong directory");
+        wait_phase(h, &id, "failed");
+        assert!(
+            run(h, &["history", &id])[2]["preview"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("incorrect {backend} session worktree"))
+        );
+    }
+    for backend in ["codex", "agy", "claude", "hermes", "amp"] {
         for title in [
             "Malformed",
             "Incomplete",
@@ -614,4 +624,46 @@ fn lost_cli_stream_is_reported_without_replaying_the_turn() {
         1
     );
     assert_eq!(run(h, &["board"])[0]["state"], "blocked");
+}
+
+#[test]
+fn schema_upgrade_preserves_cli_routes_and_constraints() {
+    let dir = home();
+    let h = dir.path();
+    let db = rusqlite::Connection::open(h.join("jobctl.db")).unwrap();
+    for migration in [
+        include_str!("../migrations/001.sql"),
+        include_str!("../migrations/002.sql"),
+        include_str!("../migrations/003.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    for (id, backend) in [(1, "codex"), (2, "agy")] {
+        db.execute(
+            "INSERT INTO tasks VALUES (?,'demo','lead','worker','Review','blocked')",
+            [id],
+        )
+        .unwrap();
+        db.execute("INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,'assigned','lead','worker','Review')", [id]).unwrap();
+        db.execute("INSERT INTO runs(task_id,repo,base,branch,worktree,model,session,prompt_id,input_event,phase,updated_at,backend)
+            VALUES(?1,'repo','sha','branch','tree-'||?1,'tiny','session-'||?1,'msg-'||?1,?1,'blocked',123,?2)",
+            rusqlite::params![id, backend]).unwrap();
+    }
+    drop(db);
+    let _server = start(h);
+    for (id, backend) in [("1", "codex"), ("2", "agy")] {
+        let rows = run(h, &["runs", id]);
+        let row = &rows[0];
+        assert_eq!(row["backend"], backend);
+        assert_eq!(row["session"], format!("session-{id}"));
+        assert_eq!(row["phase"], "blocked");
+        assert_eq!(row["model"], "tiny");
+        assert_eq!(row["updated_at"], 123);
+    }
+    let db = rusqlite::Connection::open(h.join("jobctl.db")).unwrap();
+    assert!(db.execute("UPDATE runs SET backend='unknown'", []).is_err());
+    assert!(
+        db.execute("UPDATE runs SET worktree='duplicate'", [])
+            .is_err()
+    );
 }
