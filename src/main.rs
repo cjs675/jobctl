@@ -1,10 +1,13 @@
 mod daemon;
 mod opencode;
+mod output;
 mod store;
+mod ui;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
+use std::io::IsTerminal;
 use std::{fs, io, path::PathBuf, process::ExitCode};
 
 const MAX_BODY: usize = 256 * 1024;
@@ -18,8 +21,11 @@ struct Cli {
     /// Participant label, e.g. codex or opencode-a
     #[arg(long = "as", global = true, default_value = "codex")]
     actor: String,
+    /// Emit JSON even on an interactive terminal
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +53,9 @@ fn read_markdown(option: &str, path: &mut String) -> Result<()> {
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
+    /// Open the live task board (default in a terminal)
+    #[serde(skip)]
+    Ui,
     /// Run the foreground daemon
     Serve,
     /// Create a task and send it to the named worker
@@ -111,7 +120,7 @@ async fn main() -> ExitCode {
         Err(err) => {
             eprintln!(
                 "error: {}",
-                format!("{err:#}").lines().next().unwrap_or("unknown error")
+                output::clean(format!("{err:#}").lines().next().unwrap_or("unknown error"))
             );
             ExitCode::FAILURE
         }
@@ -122,11 +131,25 @@ async fn run() -> Result<()> {
     let Cli {
         home,
         actor,
-        mut command,
+        command,
+        json,
     } = Cli::parse();
     let home = home
         .or_else(|| std::env::home_dir().map(|p| p.join(".jobctl")))
         .context("set JOBCTL_HOME")?;
+    let interactive = io::stdout().is_terminal() && io::stdin().is_terminal();
+    let mut command = command.unwrap_or(if interactive && !json {
+        Command::Ui
+    } else {
+        Command::Board { project: None }
+    });
+    if matches!(command, Command::Ui) {
+        ensure!(
+            interactive && !json,
+            "ui requires an interactive terminal. Use `jobctl board --json` instead."
+        );
+        return ui::run(&home, actor).await;
+    }
     if matches!(command, Command::Serve) {
         return daemon::serve(&home).await;
     }
@@ -157,7 +180,12 @@ async fn run() -> Result<()> {
         }
         _ => {}
     }
+    let label = output::label(&command);
     let reply = daemon::call(&home, Request { actor, command }).await?;
-    println!("{}", serde_json::to_string_pretty(&reply)?);
+    if json || !io::stdout().is_terminal() {
+        println!("{}", serde_json::to_string_pretty(&reply)?);
+    } else {
+        output::print(label, &reply);
+    }
     Ok(())
 }

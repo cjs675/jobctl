@@ -1,0 +1,530 @@
+use crate::{
+    Command, Request, daemon,
+    output::{clean, field},
+};
+use anyhow::{Context, Result};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::{
+    prelude::*,
+    widgets::{Block, BorderType, List, ListItem, ListState, Paragraph, Wrap},
+};
+use serde_json::Value;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const MINT: Color = Color::Rgb(103, 232, 195);
+const MUTED: Color = Color::Rgb(140, 155, 180);
+const INK: Color = Color::Rgb(18, 24, 35);
+const RAIL: Color = Color::Rgb(61, 76, 96);
+const HIGHLIGHT: Color = Color::Rgb(35, 56, 72);
+const TABS: [&str; 3] = ["Board", "Inbox", "Runs"];
+
+#[derive(Default)]
+struct App {
+    tab: usize,
+    unread: usize,
+    rows: Vec<Value>,
+    list: ListState,
+    history: Vec<Value>,
+    event: Value,
+    scroll: u16,
+    filter: String,
+    editing: bool,
+}
+
+impl App {
+    fn current(&self) -> Option<&Value> {
+        self.list.selected().and_then(|i| self.rows.get(i))
+    }
+
+    fn key(&self) -> Option<i64> {
+        self.current()?[if self.tab == 1 { "event_id" } else { "task_id" }].as_i64()
+    }
+
+    fn select(&mut self, index: usize) {
+        self.list.select(if self.rows.is_empty() {
+            None
+        } else {
+            Some(index.min(self.rows.len() - 1))
+        });
+        self.event = Value::Null;
+        self.history.clear();
+        self.scroll = 0;
+    }
+
+    fn replace(&mut self, mut rows: Vec<Value>) {
+        let key = self.key();
+        let query = self.filter.to_lowercase();
+        if !query.is_empty() {
+            rows.retain(|row| {
+                row.as_object().is_some_and(|o| {
+                    o.values()
+                        .any(|v| v.to_string().to_lowercase().contains(&query))
+                })
+            });
+        }
+        let id = if self.tab == 1 { "event_id" } else { "task_id" };
+        let same = key.and_then(|k| rows.iter().position(|row| row[id] == k));
+        self.rows = rows;
+        if let Some(index) = same {
+            self.list.select(Some(index));
+        } else {
+            self.select(self.list.selected().unwrap_or(0));
+        }
+    }
+
+    fn switch(&mut self, tab: usize) {
+        *self = Self {
+            tab,
+            ..Self::default()
+        };
+    }
+
+    fn event_index(&self) -> Option<usize> {
+        self.history
+            .iter()
+            .position(|e| e["event_id"] == self.event["event_id"])
+    }
+
+    async fn refresh(&mut self, client: &Client<'_>) -> Result<()> {
+        let inbox = client.list(Command::Inbox { wait: 0 }).await?;
+        self.unread = inbox.len();
+        let rows = match self.tab {
+            0 => client.list(Command::Board { project: None }).await?,
+            1 => inbox,
+            _ => client.list(Command::Runs { task: None }).await?,
+        };
+        self.replace(rows);
+        self.preview(client).await
+    }
+
+    async fn preview(&mut self, client: &Client<'_>) -> Result<()> {
+        let Some(key) = self.key() else { return Ok(()) };
+        if self.tab == 2 {
+            return Ok(());
+        }
+        let id = if self.tab == 0 {
+            let latest = self
+                .event_index()
+                .is_none_or(|i| i + 1 == self.history.len());
+            self.history = client.list(Command::History { task: key }).await?;
+            if !latest {
+                return Ok(());
+            }
+            self.history
+                .last()
+                .and_then(|row| row["event_id"].as_i64())
+                .context("task has no events")?
+        } else {
+            key
+        };
+        self.read(client, id).await
+    }
+
+    async fn read(&mut self, client: &Client<'_>, id: i64) -> Result<()> {
+        if self.event["event_id"] != id {
+            self.event = client.call(Command::Read { event: id }).await?;
+            self.scroll = 0;
+        }
+        Ok(())
+    }
+
+    async fn input(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<bool> {
+        use KeyCode::*;
+        if key.code == Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Ok(false);
+        }
+        if self.editing {
+            match key.code {
+                Esc => {
+                    self.filter.clear();
+                    self.editing = false
+                }
+                Enter => self.editing = false,
+                Backspace => {
+                    self.filter.pop();
+                }
+                Char(c) if !c.is_control() => self.filter.push(c),
+                _ => return Ok(true),
+            }
+            self.refresh(client).await?;
+            return Ok(true);
+        }
+        match key.code {
+            Char('q') => return Ok(false),
+            Esc if self.filter.is_empty() => return Ok(false),
+            Esc => self.filter.clear(),
+            Char('/') => {
+                self.editing = true;
+                return Ok(true);
+            }
+            Tab => self.switch((self.tab + 1) % 3),
+            BackTab => self.switch((self.tab + 2) % 3),
+            Char(n @ '1'..='3') => self.switch((n as u8 - b'1') as usize),
+            Down | Up | Char('j' | 'k') => {
+                let index = self.list.selected().unwrap_or(0);
+                let next = if matches!(key.code, Down | Char('j')) {
+                    index + 1
+                } else {
+                    index.saturating_sub(1)
+                };
+                if next != index && next < self.rows.len() {
+                    self.select(next);
+                    self.preview(client).await?;
+                }
+                return Ok(true);
+            }
+            Left | Right if self.tab == 0 => {
+                if let Some(i) = self.event_index() {
+                    let i = if key.code == Left {
+                        i.saturating_sub(1)
+                    } else {
+                        (i + 1).min(self.history.len() - 1)
+                    };
+                    self.read(
+                        client,
+                        self.history[i]["event_id"]
+                            .as_i64()
+                            .context("missing event ID")?,
+                    )
+                    .await?;
+                }
+                return Ok(true);
+            }
+            PageDown | Char(' ') => {
+                self.scroll = self.scroll.saturating_add(6);
+                return Ok(true);
+            }
+            PageUp => {
+                self.scroll = self.scroll.saturating_sub(6);
+                return Ok(true);
+            }
+            Home => {
+                self.scroll = 0;
+                return Ok(true);
+            }
+            Char('a') if self.tab == 1 => {
+                if let Some(event) = self.key() {
+                    client.call(Command::Ack { event }).await?;
+                }
+            }
+            Char('r') => (),
+            _ => return Ok(true),
+        }
+        self.refresh(client).await?;
+        Ok(true)
+    }
+}
+
+struct Client<'a> {
+    home: &'a Path,
+    actor: String,
+}
+
+impl Client<'_> {
+    async fn call(&self, command: Command) -> Result<Value> {
+        daemon::call(
+            self.home,
+            Request {
+                actor: self.actor.clone(),
+                command,
+            },
+        )
+        .await
+    }
+    async fn list(&self, command: Command) -> Result<Vec<Value>> {
+        Ok(serde_json::from_value(self.call(command).await?)?)
+    }
+}
+
+pub async fn run(home: &Path, actor: String) -> Result<()> {
+    let client = Client { home, actor };
+    let mut app = App::default();
+    app.refresh(&client).await?;
+    let mut terminal = ratatui::try_init()?;
+    let result = async {
+        let mut refresh = Instant::now() + Duration::from_secs(2);
+        loop {
+            terminal.draw(|frame| app.draw(frame, &client.actor))?;
+            if event::poll(refresh.saturating_duration_since(Instant::now()))?
+                && let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+                && !app.input(&client, key).await?
+            {
+                break;
+            }
+            if Instant::now() >= refresh {
+                app.refresh(&client).await?;
+                refresh = Instant::now() + Duration::from_secs(2);
+            }
+        }
+        Ok(())
+    }
+    .await;
+    ratatui::restore();
+    result
+}
+
+fn tint(s: &str) -> Color {
+    match s {
+        "approved" | "submitted" | "answer" => MINT,
+        "failed" => Color::LightRed,
+        "blocked" | "question" | "revision" => Color::LightYellow,
+        "running" | "started" | "watching" => Color::LightCyan,
+        _ => Color::LightBlue,
+    }
+}
+
+fn item(row: &Value, tab: usize) -> ListItem<'static> {
+    let get = |k| field(row, k);
+    let status = get(["state", "kind", "phase"][tab]);
+    let id = if tab == 1 {
+        format!("E{}", get("event_id"))
+    } else {
+        format!("#{}", get("task_id"))
+    };
+    let detail = match tab {
+        0 => format!("{}  ·  {}", get("project"), get("worker")),
+        1 => format!("#{}  ·  {}", get("task_id"), get("sender")),
+        _ => get("model"),
+    };
+    let title = get(if tab == 2 { "branch" } else { "title" });
+    let color = tint(&status);
+    ListItem::new(vec![
+        Line::from(vec![format!("{id}  ").fg(MUTED), title.bold()]),
+        Line::from(vec![
+            "● ".fg(color),
+            status.fg(color),
+            format!("  {detail}").fg(MUTED),
+        ]),
+        Line::default(),
+    ])
+}
+
+fn panel(title: String) -> Block<'static> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(RAIL))
+        .title(format!(" {title} ").fg(MUTED).bold())
+        .padding(ratatui::widgets::Padding::horizontal(1))
+}
+
+impl App {
+    fn draw(&mut self, f: &mut Frame, actor: &str) {
+        let area = f.area();
+        if area.width < 42 || area.height < 13 {
+            f.render_widget(
+                Paragraph::new("Resize to 42×13 or larger · q quits").fg(MUTED),
+                area,
+            );
+            return;
+        }
+        let wide = area.width >= 94;
+        let [head, _, body, foot] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let mut header = vec![" jobctl ".fg(INK).bg(MINT).bold(), " ".into()];
+        for (i, tab) in TABS.iter().enumerate() {
+            let badge = match (i, self.unread) {
+                (1, 50..) => " 50+".to_owned(),
+                (1, n) if n > 0 => format!(" {n}"),
+                _ => String::new(),
+            };
+            let name = Span::raw(format!(" {} {tab}{badge} ", i + 1));
+            header.push(if i == self.tab {
+                name.fg(MINT).bg(HIGHLIGHT).bold()
+            } else {
+                name.fg(MUTED)
+            });
+        }
+        f.render_widget(Line::from(header), head);
+        if head.width >= 64 {
+            let actor_area = Rect::new(head.x + 44, head.y, head.width - 44, 1);
+            f.render_widget(
+                Line::from(format!("● {} ", clean(actor)))
+                    .fg(MINT)
+                    .right_aligned(),
+                actor_area,
+            );
+        }
+        let [left, right] = if wide {
+            Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(body)
+        } else {
+            Layout::vertical([
+                Constraint::Length(if body.height >= 18 { 8 } else { 5 }),
+                Constraint::Fill(1),
+            ])
+            .areas(body)
+        };
+        let count = self.rows.len();
+        let label = match self.tab {
+            0 => "Tasks",
+            1 => "Unread",
+            _ => "OpenCode",
+        };
+        let filter = if self.editing || !self.filter.is_empty() {
+            format!("   /{}{}", self.filter, if self.editing { "▏" } else { "" })
+        } else {
+            String::new()
+        };
+        let border = panel(format!("{label}  {count}{filter}"));
+        if self.rows.is_empty() {
+            let msg = if !self.filter.is_empty() {
+                "No matches"
+            } else {
+                ["No tasks yet", "Inbox clear", "No runs yet"][self.tab]
+            };
+            f.render_widget(Paragraph::new(msg).fg(MUTED).block(border), left);
+        } else {
+            let list = List::new(self.rows.iter().map(|row| item(row, self.tab)))
+                .block(border)
+                .highlight_style(Style::new().bg(HIGHLIGHT))
+                .highlight_symbol("▌ ");
+            f.render_stateful_widget(list, left, &mut self.list);
+        }
+        self.detail(f, right);
+        let extra = match self.tab {
+            0 => "←→ history",
+            1 => "a acknowledge",
+            _ => "r refresh",
+        };
+        let help = if self.editing {
+            "Type to filter   Enter apply   Esc clear".to_string()
+        } else if area.width < 74 {
+            format!("↑↓ move  {extra}  / find  q quit")
+        } else {
+            format!("Tab switch   ↑↓ move   {extra}   PgUp/Dn scroll   / find   q quit")
+        };
+        f.render_widget(Line::from(help).fg(MUTED).centered(), foot);
+    }
+
+    fn detail(&mut self, f: &mut Frame, area: Rect) {
+        let Some(row) = self.current() else {
+            let tip = if !self.filter.is_empty() {
+                "Esc clears the filter."
+            } else {
+                [
+                    "Assign work from another terminal with\njobctl assign PROJECT WORKER \"Task title\"",
+                    "New messages will appear here automatically.",
+                    "Start a worker with\njobctl dispatch TASK --repo PATH",
+                ][self.tab]
+            };
+            f.render_widget(
+                Paragraph::new(tip)
+                    .wrap(Wrap { trim: false })
+                    .fg(MUTED)
+                    .block(panel("Details".into())),
+                area,
+            );
+            return;
+        };
+        let mut lines = vec![];
+        let title = if self.tab == 2 {
+            for key in [
+                "phase", "branch", "worktree", "base", "session", "model", "repo",
+            ] {
+                let mut value = field(row, key);
+                if value.is_empty() {
+                    value = if key == "model" { "default" } else { "pending" }.into()
+                }
+                lines.push(Line::from(key.fg(MUTED)));
+                lines.push(Line::from(value));
+                lines.push(Line::default());
+            }
+            format!("Run  #{}", row["task_id"])
+        } else {
+            let e = &self.event;
+            let kind = field(e, "kind");
+            lines.push(Line::from(vec![
+                kind.clone().fg(tint(&kind)).bold(),
+                format!("    {} → {}", field(e, "sender"), field(e, "recipient")).into(),
+            ]));
+            let time = field(e, "created_at");
+            let utc = time
+                .get(..19)
+                .map(|stamp| format!("{} UTC", stamp.replace('T', " ")))
+                .unwrap_or(time);
+            lines.push(Line::from(utc).fg(MUTED));
+            lines.push(Line::default());
+            let position = self
+                .event_index()
+                .map(|i| format!("    {} / {}", i + 1, self.history.len()))
+                .unwrap_or_default();
+            format!("Task #{}   E{}{position}", e["task_id"], e["event_id"])
+        };
+        let border = panel(title);
+        let inner = border.inner(area);
+        let text = clean(self.event["body"].as_str().unwrap_or_default());
+        let options = tui_markdown::Options::default().table_width(inner.width);
+        lines.extend(tui_markdown::from_str_with_options(&text, &options).lines);
+        let view = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let max = view
+            .line_count(inner.width)
+            .saturating_sub(inner.height.into());
+        self.scroll = self.scroll.min(u16::try_from(max).unwrap_or(u16::MAX));
+        f.render_widget(border, area);
+        f.render_widget(view.scroll((self.scroll, 0)), inner);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+    use serde_json::json;
+
+    fn screen(app: &mut App, width: u16, height: u16) -> String {
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        term.draw(|f| app.draw(f, "lead")).unwrap();
+        term.backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn refresh_keeps_selection_by_id_and_clears_stale_previews() {
+        let mut app = App::default();
+        let first = json!({"task_id":1,"title":"Cache"});
+        let second = json!({"task_id":2,"title":"Storage"});
+        app.replace(vec![first.clone()]);
+        app.event = json!({"event_id":7,"body":"previous"});
+        app.replace(vec![second.clone(), first.clone()]);
+        assert_eq!(app.key(), Some(1));
+        assert_eq!(app.event["event_id"], 7);
+        app.filter = "STOR".into();
+        app.replace(vec![second, first]);
+        assert_eq!(app.key(), Some(2));
+        assert!(app.event.is_null());
+        app.switch(1);
+        app.replace(vec![
+            json!({"event_id":7,"task_id":1}),
+            json!({"event_id":8,"task_id":1}),
+        ]);
+        app.select(1);
+        assert_eq!(app.key(), Some(8));
+    }
+
+    #[test]
+    fn preview_renders_markdown_in_both_layouts() {
+        let mut app = App::default();
+        app.replace(vec![
+            json!({"task_id":1,"title":"Audit","state":"submitted"}),
+        ]);
+        app.event = json!({"event_id":5,"task_id":1,"body":"**Verified**\n\n\u{001b}[31m"});
+        for (w, h) in [(108, 22), (72, 24)] {
+            let text = screen(&mut app, w, h);
+            assert!(text.contains("Audit") && text.contains("Verified"));
+            assert!(!text.contains("**") && !text.contains('\u{001b}'));
+        }
+        assert!(screen(&mut app, 38, 11).contains("Resize"));
+    }
+}

@@ -433,3 +433,15 @@ fn dispatch_errors_offer_recovery_without_changing_tasks() {
     assert_eq!(run(h, &["runs"]), serde_json::json!([]));
     assert_eq!(run(h, &["history", "1"]).as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn noninteractive_commands_keep_json_and_never_open_the_dashboard() {
+    let dir = home();
+    let h = dir.path();
+    let _server = start(h);
+    run(h, &["assign", "demo", "worker", "Terminal test"]);
+    let board = run(h, &["board"]);
+    assert_eq!(run(h, &[]), board);
+    assert_eq!(run(h, &["board", "--json"]), board);
+    assert!(failure(h, &["ui"]).contains("interactive terminal"));
+}

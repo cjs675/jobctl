@@ -13,6 +13,22 @@ cargo build --locked
 
 In another terminal in this checkout, run `export PATH="$PWD/target/debug:$PATH"`. Use the task and event IDs returned by the commands below. Examples assume a fresh database.
 
+## Terminal dashboard
+
+With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes.
+
+| Key | Action |
+| --- | --- |
+| `1` / `2` / `3`, Tab | Switch between Board, Inbox and Runs |
+| ↑ / ↓ or `k` / `j` | Select a row |
+| ← / → | Browse the selected task’s event history on Board |
+| `/`, Enter, Esc | Filter loaded rows, apply or clear |
+| PgUp / PgDn, Home | Scroll the preview or return to its start |
+| `a` | Acknowledge the selected inbox event. Previewing it leaves it unread. |
+| `r`, `q` | Refresh or quit |
+
+One-shot commands like `jobctl board` print compact summaries in a terminal. Pipe stdout or add `--json` for structured output. Without a subcommand, redirected output defaults to the board. Runtime errors go to stderr and return a nonzero exit code.
+
 ## Dispatch to OpenCode
 
 ```sh
