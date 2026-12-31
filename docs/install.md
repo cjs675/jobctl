@@ -29,7 +29,7 @@ If you’re switching from v0.1, press **Ctrl+C** in the old `jobctl serve` term
 
 ### Check for updates
 
-The v0.4 development build on main includes `jobctl update`. It uses `curl` to check GitHub for the latest stable release without starting the daemon or changing your installation. Use `--json` for scripts. A newer development build stays on its current version.
+`jobctl update` (v0.4) uses `curl` to check GitHub for the latest stable release without starting the daemon or changing your installation. Use `--json` for scripts. A newer development build stays on its current version.
 
 On a Homebrew installation from `cjs675/tap`, run `jobctl update --install` to refresh Homebrew, check the formula version and upgrade jobctl. A pinned formula or a tap that hasn't caught up with GitHub blocks installation. The daemon refuses to stop if work is queued or running. The upgrade closes dashboards sharing this home. Reopen jobctl when it finishes.
 
@@ -59,7 +59,7 @@ The preference is saved in `$JOBCTL_HOME/auto-update`. Run `jobctl update --auto
 The [GitHub Container Registry image](https://github.com/users/cjs675/packages/container/package/jobctl) includes jobctl and Git for Linux on AMD64 and ARM64. Docker selects the architecture. Pin a release for repeatable installs or use `latest` for the current stable release.
 
 ```sh
-image=ghcr.io/cjs675/jobctl:0.3.0
+image=ghcr.io/cjs675/jobctl:0.4.0
 docker pull "$image"
 docker run --rm "$image" --version
 docker run --rm --init -it "$image"
@@ -105,7 +105,7 @@ The prebuilt Linux binaries require **glibc 2.39 or newer**. On older systems or
 Starting with v0.3.0, download the package for your system and `SHA256SUMS` from the same [GitHub release](https://github.com/cjs675/jobctl/releases/latest) into a fresh directory. Open that directory and set `version` to the release number without the leading `v`.
 
 ```sh
-version=0.3.0
+version=0.4.0
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
@@ -157,7 +157,7 @@ Use the Linux archive inside [WSL 2](https://learn.microsoft.com/en-us/windows/w
 Open the download directory. Set `pkg` to your archive name without `.tar.gz`. This example uses Linux on x86_64.
 
 ```sh
-pkg=jobctl-v0.3.0-linux-x86_64
+pkg=jobctl-v0.4.0-linux-x86_64
 awk -v file="$pkg.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c -
 ```
 

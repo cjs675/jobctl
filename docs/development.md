@@ -17,7 +17,7 @@ cargo test --locked
 python3 .github/scripts/test_terminal.py target/debug/jobctl
 ```
 
-Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. The terminal test opens the dashboard in a pseudo-terminal and checks model picker cancellation, the command palette, shortcut help, **q** and double **Ctrl+C**. A temporary Homebrew layout and fake release feed exercise confirmed and automatic upgrades offline.
+Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all nine worker CLIs. The terminal test opens the dashboard in a pseudo-terminal and checks model picker cancellation, the command palette, shortcut help, **q** and double **Ctrl+C**. A temporary Homebrew layout and fake release feed exercise confirmed and automatic upgrades offline.
 
 ## Query performance
 

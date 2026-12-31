@@ -39,7 +39,7 @@ Approval leaves the branch and worktree in place. Integrate reviewed commits usi
 
 ## Review from jobctl
 
-The v0.4 development build on main adds an optional Git workflow. Run these steps individually, substituting your task, branch and full reviewed commit ID.
+v0.4 adds an optional Git workflow. Run these steps individually, substituting your task, branch and full reviewed commit ID.
 
 ```sh
 jobctl diff 42
@@ -76,7 +76,7 @@ Use `--configured` in place of `-- cargo test` on both commands to run [project 
 
 ## Retire a worktree
 
-On the development branch, `jobctl gc` previews your approved tasks and estimates the disk space occupied by eligible checkouts. `jobctl gc --repo .` also lists registered Git worktrees on `exp/jobctl-*` branches that this home does not recognize. They may belong to another home. Inspect them manually. Missing paths and unrecognized checkouts are never removed.
+In v0.4, `jobctl gc` previews your approved tasks and estimates the disk space occupied by eligible checkouts. `jobctl gc --repo .` also lists registered Git worktrees on `exp/jobctl-*` branches that this home does not recognize. They may belong to another home. Inspect them manually. Missing paths and unrecognized checkouts are never removed.
 
 ```sh
 jobctl gc --repo . --older-than 7

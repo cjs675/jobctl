@@ -1,6 +1,6 @@
 export const github = 'https://github.com/cjs675/jobctl';
 export const docs = 'https://docs.jobctl.systems';
-export const release = 'v0.3.0';
+export const release = 'v0.4.0';
 export const files = [
   { name: 'README.md', href: '/', icon: 'info', format: 'Markdown', title: 'Many agents. One terminal.' },
   { name: 'quickstart.sh', href: '/quickstart/', icon: 'terminal', format: 'Shell', title: 'Your first handoff' },

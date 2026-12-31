@@ -11,7 +11,7 @@ With **jobctl 0.3 or later**, the dashboard and live monitor subscribe to change
 
 ## Find commands and switch projects
 
-On the development branch, an update in a different project can refresh sidebar counts without fetching your board rows again. The selected task loads only new history entries. Reading an older event keeps your place. The dashboard reuses the visible report until you scroll, resize, switch themes or change events.
+In v0.4, an update in a different project can refresh sidebar counts without fetching your board rows again. The selected task loads only new history entries. Reading an older event keeps your place. The dashboard reuses the visible report until you scroll, resize, switch themes or change events.
 
 The workspace controls below require **jobctl 0.3 or later**. Check `jobctl --version`. If your version is older, let active workers finish and run `jobctl daemon stop` before [upgrading jobctl](/install).
 
@@ -29,7 +29,7 @@ Press `z` to fill the dashboard with the selected task, inbox message or run. Us
 
 ## Update jobctl
 
-In the v0.4 development build, press **U** or choose `/update` from the command palette to compare your version with the latest stable release on GitHub. Press **r** to retry or **Esc** to close the panel and cancel a pending check.
+In v0.4, press **U** or choose `/update` from the command palette to compare your version with the latest stable release on GitHub. Press **r** to retry or **Esc** to close the panel and cancel a pending check.
 
 For [Homebrew installations](/install#check-for-updates), press **i** to install an available update or **a** to change automatic updates. Confirm with **y**. Installation closes the dashboard and requires an idle daemon. Reopen jobctl after the upgrade.
 
@@ -37,7 +37,7 @@ Automatic updates run only when enabled and you shut down the idle daemon with *
 
 ## Manage a worker from the dashboard
 
-These controls require the v0.4 development build on main.
+These controls are new in v0.4.
 
 - Press **m** or choose `/model` on an assignment you lead to open the [model picker](/model-picker). Inside a launch form, use **Ctrl+P**.
 - In **Runs**, press **Enter** or choose `/inspect` for a [turn snapshot](/lifecycle). Press **r** to refresh it, **x** to request cancellation or **R** to retry a failed or cancelled attempt. Confirm with **y**. Esc backs out.
@@ -109,7 +109,7 @@ One-shot commands like `jobctl board` print compact summaries in a terminal. Pip
 
 Press **n**, type a title and press **Enter** to review. By default, jobctl uses the current Git repository, the repository directory name as the project, OpenCode with its configured model and the worker label `opencode-worker`.
 
-- Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → or `h` / `l` to cycle through the eight worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
+- Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → or `h` / `l` to cycle through the nine worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
 - Set a repository path to target another checkout. Optionally enter a model or attach a Markdown spec. Relative paths start in the directory where you opened the dashboard. Ctrl+U clears the focused field.
 - Press **d** on an existing assigned task to choose its repository, backend and model. Its original assignment and spec stay intact.
 - Review the repository root and base commit. **y** queues the turn. Once a slot opens, jobctl creates the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.

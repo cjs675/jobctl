@@ -3,7 +3,7 @@ title: "Profiles and model picker"
 description: "Reuse a backend and model or select a worker before dispatch."
 ---
 
-The v0.4 development build on main uses installed worker CLIs. Each CLI manages its account, credentials, model access and billing. Browsing the picker sends no prompts. Read the [upgrade notes](/lifecycle) before using the new build with existing tasks.
+v0.4 uses installed worker CLIs. Each CLI manages its account, credentials, model access and billing. Browsing the picker sends no prompts. Read the [upgrade notes](/lifecycle) before using v0.4 with existing tasks.
 
 ## Save a profile
 

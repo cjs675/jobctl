@@ -35,9 +35,9 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 
 ## Features
 
-- **Mix agents.** Choose from [eight backends](https://docs.jobctl.systems/workers), including Codex, Claude Code and OpenCode. On `main`, jobctl can [wake when OpenCode finishes](docs/workers.md).
+- **Mix agents.** Choose from [nine backends](https://docs.jobctl.systems/workers), including Codex, Claude Code, OpenCode and GitHub Copilot. jobctl can [wake when OpenCode finishes](docs/workers.md).
 - **Separate edits.** Each dispatched task gets its own branch and [Git worktree](https://docs.jobctl.systems/worktrees).
-- **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard). On `main`, the board loads new history incrementally.
+- **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard). The board loads new history incrementally.
 - **Searchable history.** Find past decisions with `jobctl recall`, even after a restart.
 
 ## How it works
@@ -52,7 +52,7 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 | :--- | :--- | :--- |
 | macOS | Apple Silicon, Intel | Homebrew or [release archive](https://github.com/cjs675/jobctl/releases/latest) |
 | Linux | x86_64, ARM64 | Homebrew, [APT, DNF or pacman](https://docs.jobctl.systems/install#linux-package-managers) |
-| Docker | Linux AMD64, ARM64 | [`ghcr.io/cjs675/jobctl:0.3.0`](https://docs.jobctl.systems/install#run-with-docker) |
+| Docker | Linux AMD64, ARM64 | [`ghcr.io/cjs675/jobctl:0.4.0`](https://docs.jobctl.systems/install#run-with-docker) |
 | Windows | WSL 2 (unverified) | [Linux setup](https://docs.jobctl.systems/install#windows) inside WSL |
 
 Prebuilt Linux binaries require glibc 2.39 or newer. The pacman package is x86_64 only. For older systems, [build from source](https://docs.jobctl.systems/install#build-from-source).
@@ -67,7 +67,7 @@ Dashboard ─┘                              └── Worker CLIs + Git
 
 The [Ratatui dashboard](src/ui.rs) and CLI share a local [Tokio daemon](src/daemon.rs). The [store](src/store.rs) updates task state, history and full-text search in one transaction. Data lives in `~/.jobctl` by default.
 
-The development build keeps unread deliveries, per-worker counts and project timelines indexed. [CI checks query performance](docs/development.md#query-performance) against 10,000 tasks and 60,000 timeline entries.
+jobctl keeps unread deliveries, per-worker counts and project timelines indexed. [CI checks query performance](docs/development.md#query-performance) against 10,000 tasks and 60,000 timeline entries.
 
 ## Development preview
 
@@ -76,10 +76,10 @@ The development build keeps unread deliveries, per-worker counts and project tim
 - `jobctl perf --watch` shows queue pressure, resource use and recent latency. Stats run on a separate SQLite reader with indexes for weekly and project reports.
 - `jobctl gc` [previews reclaimable worktree space](docs/review.md#retire-a-worktree). Removal requires a task ID and confirmation.
 
-[**v0.3.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. **v0.4 on `main`** adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), and [integration checks across approved branches](docs/review.md#combine-parallel-branches).
+[**v0.4.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. It adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), [integration checks across approved branches](docs/review.md#combine-parallel-branches), and [in-app updates](docs/install.md#check-for-updates).
 
 > [!WARNING]
-> Use a separate `JOBCTL_HOME` to try v0.4. Before upgrading an existing home, finish active work and stop the daemon. The first start automatically snapshots the database to `backups/` in that home (private `0700`/`0600`, WAL included, verified before use), blocks the migration if the snapshot fails, then migrates to schema 9. Older versions cannot reopen the migrated database — restore a snapshot manually to go back (see [Install](docs/install.md)).
+> Upgrading an existing home to v0.4: finish active work and stop the daemon. The first start automatically snapshots the database to `backups/` in that home (private `0700`/`0600`, WAL included, verified before use), blocks the migration if the snapshot fails, then migrates to schema 10. Older versions cannot reopen the migrated database — restore a snapshot manually to go back (see [Install](docs/install.md)).
 
 ---
 

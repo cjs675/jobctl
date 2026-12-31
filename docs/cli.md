@@ -5,7 +5,7 @@ description: "Look up commands by participant and distinguish task IDs from even
 
 Run `jobctl COMMAND --help` for argument details. Use `--home DIR` to override `JOBCTL_HOME`, `--as LABEL` to choose a participant (default `codex`) and `--json` for structured output. Piped output already uses JSON. Errors go to stderr with a nonzero exit code.
 
-The [worker lifecycle](/lifecycle), [profiles and picker](/model-picker) and [Git review commands](/review#review-from-jobctl) below require the v0.4 development build on main.
+The [worker lifecycle](/lifecycle), [profiles and picker](/model-picker) and [Git review commands](/review#review-from-jobctl) below are new in v0.4.
 
 ## Local commands
 
