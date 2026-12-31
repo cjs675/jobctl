@@ -50,9 +50,29 @@ jobctl integrate 42 --into main --commit FULL_REVIEWED_SHA
 
 The preview compares tracked files to the dispatch base, lists untracked paths and marks patches over 256 KiB as truncated. Review untracked content and larger patches directly in Git. `verify` runs your explicit command in the worker checkout with your permissions. Only run trusted code. Check output goes to stderr. Failure returns a nonzero status. Approval is a separate decision.
 
-Commit any intended edits in the worker checkout and review again before integration. Only the lead can fast-forward a clean, currently checked-out target branch to the specified worktree commit. If branches diverged, integrate manually. jobctl never pushes these changes.
+Commit any intended edits in the worker checkout and review again before integration. Only the lead can fast-forward a clean, currently checked-out target branch to the specified worktree commit. For multiple branches, use the combined preview below. jobctl never pushes these changes.
 
 In the dashboard, **D** opens a snapshot. Scroll with **j/k**, PgUp or PgDn. For an approved, clean, untruncated preview, **i** then **y** requests integration. A changed worker commit or target requires a new review.
+
+## Combine parallel branches
+
+Use `integrate-many` for two or more approved tasks in the same repository. Commit each worker's changes, review each full commit and keep the target and worker checkouts clean. Run the preview as the lead. The order of the task IDs determines merge order.
+
+```sh
+jobctl integrate-many 42 43 --into main -- cargo test
+```
+
+jobctl merges the commits in a disposable, detached Git worktree and runs the supplied check there. A conflict reports the task and paths. Resolve it separately, review the new commits and preview again. Failed checks, conflicts and stale confirmations leave the target untouched. Verification executes code with your permissions, so only run trusted checks and code. The temporary checkout shares Git data with your repository.
+
+Inspect the source SHAs, combined patch and check results before proceeding. For a truncated patch, use the JSON output's `target_head` and `tree` with `git diff TARGET_HEAD TREE`. Copy the full `preview_id` into the same command before the `--` separator.
+
+```sh
+jobctl integrate-many 42 43 --into main --confirm PREVIEW_ID -- cargo test
+```
+
+Confirmation rebuilds the candidate and checks the repository, target branch and HEAD, ordered tasks and commits, combined Git tree and check arguments against the preview. It repeats the checks and revalidates the sources before fast-forwarding the checked-out target to the local merge commits. Do not edit or switch checkouts during integration. The worker branches and worktrees remain available. The generated merge commits use `jobctl <jobctl@localhost>` and are unsigned. The temporary worktree skips Git hooks. Use your usual Git workflow if you require signed merges or commit hooks.
+
+Use `--configured` in place of `-- cargo test` on both commands to run [project checks](/cli#project-worker-roles). Omitting both performs no verification commands. The CLI still requires a matching preview ID to update the target.
 
 ## Retire a worktree
 

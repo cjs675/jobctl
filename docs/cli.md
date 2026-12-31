@@ -84,6 +84,7 @@ Quote text containing spaces. Messages including attachments have a 256 KiB limi
 | `diff TASK` | Preview tracked changes and list untracked paths |
 | `verify TASK -- COMMAND ...` | Execute a check directly in a trusted worker checkout |
 | `integrate TASK --into BRANCH --commit SHA` | Fast-forward to a reviewed commit after approval |
+| `integrate-many TASK TASK ... --into BRANCH [--confirm PREVIEW_ID]` | [Preview and combine approved branches](/review#combine-parallel-branches) with optional checks |
 | `cleanup [TASK] --dry-run [--older-than DAYS]` | Preview eligibility for worktree removal |
 | `cleanup TASK --confirm [--older-than DAYS]` | Remove one clean, approved, integrated worktree |
 

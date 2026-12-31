@@ -1776,3 +1776,188 @@ fn mcp_stdio_tools_respect_actor_and_write_opt_in() {
         }
     }
 }
+
+fn repo_git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn sibling(h: &Path, id: &str, file: &str) -> std::path::PathBuf {
+    let tree = dispatch(h, id, "Review");
+    wait_phase(h, id, "submitted");
+    for path in [".session", ".prompts"] {
+        std::fs::remove_file(tree.join(path)).unwrap();
+    }
+    std::fs::write(tree.join(file), id).unwrap();
+    repo_git(&tree, &["add", file]);
+    repo_git(&tree, &["commit", "-m", id]);
+    tree
+}
+
+#[test]
+fn parallel_integration_checks_combined_tree_and_expires_preview() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let repo = h.join("repo");
+    std::fs::write(
+        repo.join("jobctl.toml"),
+        r#"[project]
+name="demo"
+[workers.builder]
+backend="codex"
+[verify]
+commands=[["test","-f","one"],["test","-f","two"]]
+"#,
+    )
+    .unwrap();
+    repo_git(&repo, &["add", "jobctl.toml"]);
+    repo_git(&repo, &["commit", "-m", "checks"]);
+    let initial = repo_git(&repo, &["rev-parse", "HEAD"]);
+    let first = sibling(h, "1", "one");
+    let second = sibling(h, "2", "two");
+    let trees = repo_git(&repo, &["worktree", "list", "--porcelain"]);
+    let args = ["integrate-many", "1", "2", "--into", "main", "--configured"];
+    assert!(failure(h, &args).contains("approved"));
+    for id in ["1", "2"] {
+        run(h, &["approve", id, "ok"]);
+    }
+    assert!(failure(h, &[&["--as", "other"][..], &args].concat()).contains("lead"));
+    assert!(failure(h, &["integrate-many", "1", "1", "--into", "main"]).contains("duplicate"));
+    assert!(
+        failure(
+            h,
+            &["integrate-many", "1", "2", "--into", "main", "--", "false"]
+        )
+        .contains("check failed")
+    );
+    let preview = run(h, &args);
+    let id = preview["preview_id"].as_str().unwrap();
+    assert_eq!(preview["checks_passed"], 2);
+    assert!(preview["patch"].as_str().unwrap().contains("two"));
+    assert_eq!(
+        preview["sources"][0]["commit"],
+        repo_git(&first, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(repo_git(&repo, &["worktree", "list", "--porcelain"]), trees);
+    assert_eq!(repo_git(&repo, &["rev-parse", "HEAD"]), initial);
+    assert!(!repo.join("one").exists());
+    let apply = |id| run(h, &[&args[..], &["--confirm", id]].concat());
+    assert!(
+        failure(
+            h,
+            &[
+                "integrate-many",
+                "2",
+                "1",
+                "--into",
+                "main",
+                "--configured",
+                "--confirm",
+                id
+            ]
+        )
+        .contains("preview")
+    );
+    assert!(
+        failure(
+            h,
+            &[
+                "integrate-many",
+                "1",
+                "2",
+                "--into",
+                "main",
+                "--confirm",
+                id
+            ]
+        )
+        .contains("preview")
+    );
+    std::fs::write(second.join("two"), "changed").unwrap();
+    assert!(failure(h, &args).contains("clean"));
+    repo_git(&second, &["commit", "-am", "change"]);
+    assert!(failure(h, &[&args[..], &["--confirm", id]].concat()).contains("preview"));
+    assert_eq!(repo_git(&repo, &["rev-parse", "HEAD"]), initial);
+    let before_move = run(h, &args);
+    repo_git(&repo, &["commit", "--allow-empty", "-m", "move target"]);
+    let moved = repo_git(&repo, &["rev-parse", "HEAD"]);
+    assert!(
+        failure(
+            h,
+            &[
+                &args[..],
+                &["--confirm", before_move["preview_id"].as_str().unwrap()]
+            ]
+            .concat()
+        )
+        .contains("preview")
+    );
+    assert!(
+        failure(
+            h,
+            &[
+                "integrate-many",
+                "1",
+                "2",
+                "--into",
+                "main",
+                "--",
+                "sh",
+                "-c",
+                "echo bad > two"
+            ]
+        )
+        .contains("changed")
+    );
+    assert_eq!(repo_git(&repo, &["rev-parse", "HEAD"]), moved);
+    let fresh = run(h, &args);
+    let result = apply(fresh["preview_id"].as_str().unwrap());
+    assert_eq!(
+        result["integrated"],
+        repo_git(&repo, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("two")).unwrap(),
+        "changed"
+    );
+    assert!(repo.join("one").exists());
+    assert_eq!(run(h, &["cleanup", "1", "--dry-run"])[0]["eligible"], true);
+    assert_eq!(run(h, &["cleanup", "2", "--dry-run"])[0]["eligible"], true);
+}
+
+#[test]
+fn parallel_integration_reports_conflicts_and_removes_preview() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let repo = h.join("repo");
+    for id in ["1", "2"] {
+        sibling(h, id, "shared.txt");
+        run(h, &["approve", id, "ok"]);
+    }
+    let before = repo_git(&repo, &["worktree", "list", "--porcelain"]);
+    let error = failure(h, &["integrate-many", "1", "2", "--into", "main"]);
+    assert!(
+        error.contains("conflict") && error.contains("shared.txt") && error.contains('2'),
+        "{error}"
+    );
+    assert_eq!(
+        repo_git(&repo, &["worktree", "list", "--porcelain"]),
+        before
+    );
+    assert!(repo_git(&repo, &["status", "--porcelain"]).is_empty());
+    assert!(!repo.join("shared.txt").exists());
+}

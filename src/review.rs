@@ -1,4 +1,6 @@
 //! Git actions run in the requesting client. The daemon never executes review commands.
+mod batch;
+
 use crate::{Command, Request, daemon, output, worker::git};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -30,6 +32,8 @@ pub enum Action {
         #[arg(long)]
         into: String,
     },
+    /// Preview approved branches together, then fast-forward with --confirm ID
+    IntegrateMany(batch::Batch),
     /// Preview retained worktrees or remove one clean, integrated worktree
     Cleanup {
         task: Option<i64>,
@@ -47,6 +51,7 @@ fn field<'a>(row: &'a Value, key: &str) -> Result<&'a str> {
     row[key].as_str().context("task has no dispatched worktree")
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Tree {
     repo: PathBuf,
     tree: PathBuf,
@@ -70,6 +75,44 @@ async fn root(path: &Path) -> Result<PathBuf> {
         .await?,
     )
     .canonicalize()?)
+}
+
+async fn patch(path: &Path, base: &str) -> Result<(String, bool)> {
+    // Stop reading large patches at the preview limit, including on the dashboard.
+    let mut child = tokio::process::Command::new("git")
+        .current_dir(path)
+        .args([
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            base,
+            "--",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut bytes = Vec::new();
+    let truncated = tokio::time::timeout(Duration::from_secs(15), async {
+        child
+            .stdout
+            .take()
+            .context("missing Git output")?
+            .take(crate::MAX_BODY as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        if bytes.len() > crate::MAX_BODY {
+            bytes.truncate(crate::MAX_BODY);
+            child.kill().await?;
+            return Ok::<_, anyhow::Error>(true);
+        }
+        ensure!(child.wait().await?.success(), "cannot read Git diff");
+        Ok(false)
+    })
+    .await
+    .context("diff timed out")??;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
 }
 
 impl Tree {
@@ -104,40 +147,7 @@ impl Tree {
     }
 
     pub async fn diff(&self) -> Result<Value> {
-        // Stop reading large patches at the preview limit, including on the dashboard.
-        let mut child = tokio::process::Command::new("git")
-            .current_dir(&self.tree)
-            .args([
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                &self.base,
-                "--",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-        let mut bytes = Vec::new();
-        let truncated = tokio::time::timeout(Duration::from_secs(15), async {
-            child
-                .stdout
-                .take()
-                .context("missing Git output")?
-                .take(crate::MAX_BODY as u64 + 1)
-                .read_to_end(&mut bytes)
-                .await?;
-            if bytes.len() > crate::MAX_BODY {
-                bytes.truncate(crate::MAX_BODY);
-                child.kill().await?;
-                return Ok::<_, anyhow::Error>(true);
-            }
-            ensure!(child.wait().await?.success(), "cannot read Git diff");
-            Ok(false)
-        })
-        .await
-        .context("diff timed out")??;
+        let (patch, truncated) = patch(&self.tree, &self.base).await?;
         let status = git(
             &self.tree,
             &["status", "--porcelain", "--untracked-files=normal"],
@@ -149,7 +159,7 @@ impl Tree {
         );
         Ok(
             json!({"commit":self.commit,"target":self.target,"target_head":self.head,"base":self.base,
-            "status":status,"patch":String::from_utf8_lossy(&bytes),"truncated":truncated,"repo":self.repo,"worktree":self.tree}),
+            "status":status,"patch":patch,"truncated":truncated,"repo":self.repo,"worktree":self.tree}),
         )
     }
 
@@ -279,6 +289,15 @@ impl Action {
         };
         let task = match &self {
             Self::Diff { task } | Self::Verify { task, .. } | Self::Integrate { task, .. } => *task,
+            Self::IntegrateMany(batch) => {
+                let data = batch.run(home, actor, auto).await?;
+                if machine {
+                    println!("{}", serde_json::to_string_pretty(&data)?);
+                } else {
+                    batch::print(&data);
+                }
+                return Ok(());
+            }
             Self::Cleanup {
                 task,
                 dry_run,
@@ -353,7 +372,7 @@ impl Action {
             Self::Integrate { commit, into, .. } => {
                 tree.integrate(&row, actor, &commit, &into).await?
             }
-            Self::Cleanup { .. } => unreachable!(),
+            Self::Cleanup { .. } | Self::IntegrateMany(_) => unreachable!(),
         };
         println!("{}", serde_json::to_string_pretty(&data)?);
         Ok(())
