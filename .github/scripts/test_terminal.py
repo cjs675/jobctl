@@ -37,7 +37,12 @@ def dashboard(binary, env, stop):
             expect(fd, b"Ctrl+C again")
             os.write(fd, b"\x03")
         else:
-            os.write(fd, b"q")
+            os.write(fd, b"\x10")
+            expect(fd, b"Command palette")
+            os.write(fd, b"/help\r")
+            expect(fd, b"Keyboard shortcuts")
+            # Enter dismisses help. Only the underlying dashboard should receive q.
+            os.write(fd, b"\rq")
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             done, code = os.waitpid(pid, os.WNOHANG)

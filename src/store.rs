@@ -1,4 +1,4 @@
-use crate::{Assignment, Command, Decision, MAX_BODY, Request};
+use crate::{Assignment, Command, Decision, MAX_BODY, Request, Scope};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
@@ -88,25 +88,25 @@ impl Store {
                      ORDER BY a.seq DESC,a.call_id DESC LIMIT 50", [])?;
                 Ok(json!({"tasks":tasks,"events":events}))
             }
-            Runs { task } => list(
-                db, "SELECT task_id,backend,repo,base,branch,worktree,model,session,phase,updated_at FROM runs
-                     WHERE ?1 IS NULL OR task_id=?1 ORDER BY task_id DESC LIMIT 100", params![task],
-            ),
-            Board { project } => list(
-                db,
-                "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
-                 WHERE ?1 IS NULL OR project=?1 ORDER BY id DESC LIMIT 100",
-                params![project],
-            ),
-            Inbox { .. } => list(
-                db,
-                "SELECT e.id AS event_id,task_id,project,title,kind,sender,
-                        substr(body,1,240) AS preview,created_at
-                 FROM events e JOIN tasks t ON t.id=e.task_id
-                 WHERE recipient=? AND NOT EXISTS (SELECT 1 FROM receipts WHERE event_id=e.id)
-                 ORDER BY e.id LIMIT 50",
-                params![actor],
-            ),
+            Runs { task } => runs(db, *task, &Scope::default()),
+            Board { project } => board(db, &Scope { project: project.clone(), worker: None }),
+            Inbox { .. } => inbox(db, actor, &Scope::default()),
+            Workspace { scope, tab } => {
+                let groups = list(db,
+                    "SELECT project,worker,sum(state!='approved') AS open,
+                            sum(state='running') AS running,sum(state='blocked') AS blocked,
+                            sum(state='submitted') AS submitted
+                     FROM tasks GROUP BY project,worker ORDER BY project,worker", [])?;
+                let unread = inbox(db, actor, scope)?;
+                let count = unread.as_array().context("invalid inbox response")?.len();
+                let rows = match tab {
+                    0 => board(db, scope)?,
+                    1 => unread,
+                    2 => runs(db, None, scope)?,
+                    _ => bail!("unknown dashboard tab"),
+                };
+                Ok(json!({"groups":groups, "rows":rows, "unread":count}))
+            }
             History { task } => list(
                 db,
                 "SELECT id AS event_id,kind,sender,recipient,substr(body,1,240) AS preview,created_at
@@ -152,6 +152,40 @@ impl Store {
             }
         }
     }
+}
+
+fn board(db: &Connection, scope: &Scope) -> Result<Value> {
+    list(
+        db,
+        "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
+         WHERE (?1 IS NULL OR project=?1) AND (?2 IS NULL OR worker=?2)
+         ORDER BY id DESC LIMIT 100",
+        params![scope.project, scope.worker],
+    )
+}
+
+fn runs(db: &Connection, task: Option<i64>, scope: &Scope) -> Result<Value> {
+    list(
+        db,
+        "SELECT task_id,backend,repo,base,branch,worktree,model,session,phase,updated_at
+         FROM runs JOIN tasks ON tasks.id=runs.task_id
+         WHERE (?1 IS NULL OR task_id=?1) AND (?2 IS NULL OR project=?2)
+           AND (?3 IS NULL OR worker=?3) ORDER BY task_id DESC LIMIT 100",
+        params![task, scope.project, scope.worker],
+    )
+}
+
+fn inbox(db: &Connection, actor: &str, scope: &Scope) -> Result<Value> {
+    list(
+        db,
+        "SELECT e.id AS event_id,task_id,project,title,kind,sender,
+                substr(body,1,240) AS preview,created_at
+         FROM events e JOIN tasks t ON t.id=e.task_id
+         WHERE recipient=?1 AND NOT EXISTS (SELECT 1 FROM receipts WHERE event_id=e.id)
+           AND (?2 IS NULL OR project=?2) AND (?3 IS NULL OR worker=?3)
+         ORDER BY e.id LIMIT 50",
+        params![actor, scope.project, scope.worker],
+    )
 }
 
 fn label(s: &str) -> Result<()> {
@@ -360,4 +394,61 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
                    params![event_id,id])?;
     }
     Ok(json!({"task_id":id,"event_id":event_id,"state":state,"kind":kind,"recipient":recipient}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_scopes_before_limits_and_keeps_cli_views_global() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        store.0.execute_batch("
+            WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<105)
+            INSERT INTO tasks(id,project,lead,worker,title,state)
+              SELECT n,CASE WHEN n<=2 THEN 'old' ELSE 'new' END,'lead',
+                CASE WHEN n=2 THEN 'b' ELSE 'a' END,'sample','running' FROM ids;
+            INSERT INTO events(task_id,kind,sender,recipient,body)
+              SELECT id,'started',worker,lead,'hello' FROM tasks ORDER BY id DESC;
+            INSERT INTO runs(task_id,repo,base,branch,worktree,model,prompt_id,input_event,phase)
+              SELECT id,'repo','base','branch',printf('work-%d',id),'',printf('prompt-%d',id),106-id,'watching' FROM tasks;
+        ").unwrap();
+        let mut call = |command| {
+            store
+                .handle(&Request {
+                    actor: "lead".into(),
+                    command,
+                })
+                .unwrap()
+        };
+        let scope = Scope {
+            project: Some("old".into()),
+            worker: Some("a".into()),
+        };
+        for tab in 0..3 {
+            let view = call(Command::Workspace {
+                scope: scope.clone(),
+                tab,
+            });
+            assert_eq!(view["rows"].as_array().unwrap().len(), 1);
+            assert_eq!(view["rows"][0]["task_id"], 1);
+            assert_eq!(view["unread"], 1);
+            assert_eq!(view["groups"][0]["running"], 103);
+        }
+        assert_eq!(
+            call(Command::Board { project: None })
+                .as_array()
+                .unwrap()
+                .len(),
+            100
+        );
+        assert_eq!(
+            call(Command::Inbox { wait: 0 }).as_array().unwrap().len(),
+            50
+        );
+        assert_eq!(
+            call(Command::Runs { task: None }).as_array().unwrap().len(),
+            100
+        );
+    }
 }

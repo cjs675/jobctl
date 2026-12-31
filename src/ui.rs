@@ -2,7 +2,12 @@ mod chrome;
 mod launch;
 mod live;
 mod motion;
+mod palette;
 mod picker;
+mod workspace;
+use crate::Scope;
+use palette::Palette;
+use workspace::Workspace;
 mod respond;
 use crate::theme::Theme;
 use crate::{
@@ -69,6 +74,8 @@ fn edit(value: &mut String, cursor: &mut usize, key: KeyEvent, limit: usize) -> 
 
 #[derive(Default)]
 struct App {
+    workspace: Workspace,
+    palette: Option<Palette>,
     theme: Theme,
     paused: bool,
     live: Option<live::Monitor>,
@@ -90,6 +97,12 @@ struct App {
 }
 
 impl App {
+    fn save_layout(&mut self, home: &Path) {
+        if self.workspace.prefs.save(home).is_err() {
+            self.notice = Some("Layout changed for this session only. Check JOBCTL_HOME.".into());
+        }
+    }
+
     fn current(&self) -> Option<&Value> {
         self.list.selected().and_then(|i| self.rows.get(i))
     }
@@ -132,6 +145,7 @@ impl App {
 
     fn switch(&mut self, tab: usize) {
         *self = Self {
+            workspace: std::mem::take(&mut self.workspace),
             theme: self.theme,
             paused: self.paused,
             tab,
@@ -154,14 +168,17 @@ impl App {
             monitor.refresh(client).await?;
             return Ok(());
         }
-        let inbox = client.list(Command::Inbox { wait: 0 }).await?;
-        self.unread = inbox.len();
-        let rows = match self.tab {
-            0 => client.list(Command::Board { project: None }).await?,
-            1 => inbox,
-            _ => client.list(Command::Runs { task: None }).await?,
-        };
-        self.replace(rows);
+        let data: workspace::Snapshot = serde_json::from_value(
+            client
+                .call(Command::Workspace {
+                    tab: self.tab,
+                    scope: self.workspace.scope.clone(),
+                })
+                .await?,
+        )?;
+        self.unread = data.unread;
+        self.workspace.update(data.groups);
+        self.replace(data.rows);
         self.preview(client).await
     }
 
@@ -202,6 +219,7 @@ impl App {
         let prefix = std::mem::take(&mut self.pending_g);
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return match key.code {
+                Char('s') => Some(Char('s')),
                 Char('d' | 'f') => Some(PageDown),
                 Char('u' | 'b') => Some(PageUp),
                 _ => None,
@@ -241,7 +259,16 @@ impl App {
             match launcher.input(client, key).await {
                 Outcome::Editing => (),
                 Outcome::Cancelled => self.launcher = None,
-                Outcome::Queued(id) => {
+                Outcome::Queued(id, scope) => {
+                    // The user may have edited the prefilled project or worker.
+                    if let Some(scope) = scope {
+                        if self.workspace.scope.project.is_some() {
+                            self.workspace.scope.project = scope.project;
+                        }
+                        if self.workspace.scope.worker.is_some() {
+                            self.workspace.scope.worker = scope.worker;
+                        }
+                    }
                     self.switch(0);
                     self.refresh(client).await?;
                     if let Some(index) = self.rows.iter().position(|r| r["task_id"] == id) {
@@ -275,9 +302,44 @@ impl App {
             self.refresh(client).await?;
             return Ok(true);
         }
-        let Some(code) = self.navigation(key) else {
+        if self.workspace.choosing() {
+            if key.code == Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                self.workspace.input(Esc);
+            } else {
+                if self.workspace.input(key.code) {
+                    self.switch(self.tab);
+                    self.refresh(client).await?;
+                }
+                return Ok(true);
+            }
+        }
+        let code = if let Some(mut palette) = self.palette.take() {
+            match palette.input(self, &client.actor, key) {
+                None => {
+                    self.palette = Some(palette);
+                    return Ok(true);
+                }
+                Some(Esc) => return Ok(true),
+                Some(code) => code,
+            }
+        } else if key.code == Char(':')
+            || (key.code == Char('p') && key.modifiers.contains(KeyModifiers::CONTROL))
+        {
+            self.pending_g = false;
+            self.palette = Some(Palette::default());
+            return Ok(true);
+        } else if let Some(code) = self.navigation(key) {
+            code
+        } else {
             return Ok(true);
         };
+        if code == Char('?') {
+            self.palette = Some(Palette::help());
+            return Ok(true);
+        }
+        if self.live.is_some() && matches!(code, Char('1'..='3')) {
+            self.live = None;
+        }
         if let Some(live) = &mut self.live {
             match code {
                 Char('q') => return Ok(false),
@@ -306,8 +368,33 @@ impl App {
                 }
                 return Ok(true);
             }
-            Char('n') if self.tab == 0 => {
-                self.launcher = Some(Launcher::default());
+            Char('p') => {
+                self.workspace.open();
+                return Ok(true);
+            }
+            Char('s') => {
+                self.workspace.prefs.collapsed = !self.workspace.prefs.collapsed;
+                self.notice = Some(
+                    if self.workspace.prefs.collapsed {
+                        "Sidebar hidden"
+                    } else {
+                        "Sidebar enabled on wide screens"
+                    }
+                    .into(),
+                );
+                self.save_layout(client.home);
+                return Ok(true);
+            }
+            Char('z') => {
+                self.workspace.prefs.focus = !self.workspace.prefs.focus;
+                if self.rows.is_empty() && self.workspace.prefs.focus {
+                    self.notice = Some("Focus enabled when a row is selected".into());
+                }
+                self.save_layout(client.home);
+                return Ok(true);
+            }
+            Char('n') => {
+                self.launcher = Some(Launcher::scoped(&self.workspace.scope));
                 return Ok(true);
             }
             Char('d') if self.tab == 0 => {
@@ -336,6 +423,15 @@ impl App {
             Char('t') => {
                 self.picker = Some(Picker::new(self.theme));
                 return Ok(true);
+            }
+            Esc if self.workspace.prefs.focus => {
+                self.workspace.prefs.focus = false;
+                self.save_layout(client.home);
+                return Ok(true);
+            }
+            Esc if self.filter.is_empty() && self.workspace.scope.project.is_some() => {
+                self.workspace.scope = Scope::default();
+                self.switch(self.tab);
             }
             Esc if self.filter.is_empty() => return Ok(false),
             Esc => self.filter.clear(),
@@ -456,6 +552,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
         auto_start,
     };
     let mut app = App {
+        workspace: Workspace::load(home),
         theme: Theme::load(home),
         live: fullscreen.then(live::Monitor::default),
         paused: std::env::var_os("JOBCTL_NO_MOTION").is_some(),
@@ -553,7 +650,9 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
                     Event::Paste(text) => {
                         app.pending_g = false;
                         shutdown = None;
-                        if let Some(form) = &mut app.response {
+                        if let Some(palette) = &mut app.palette {
+                            palette.paste(&text);
+                        } else if let Some(form) = &mut app.response {
                             form.paste(&text);
                         } else if let Some(form) = &mut app.launcher {
                             form.paste(&text);
@@ -658,32 +757,79 @@ impl App {
         }
         if let Some(live) = &mut self.live {
             let graph = live.draw(f, theme, self.paused);
-            if self.paused {
+            if self.paused || self.palette.is_some() {
                 graph.paint(f.buffer_mut(), phase);
+                if let Some(palette) = &self.palette {
+                    palette.draw(self, f, actor, theme);
+                }
                 return None;
             }
             return Some(motion::Animation::Graph(graph));
         }
-        let wide = area.width >= 94;
-        let expanded = self.expanded(area);
+        let focus = self.workspace.prefs.focus && self.current().is_some() && !self.editing;
+        let pinned = !focus && self.workspace.pinned(area);
+        let main = if pinned {
+            let [side, main] =
+                Layout::horizontal([Constraint::Length(28), Constraint::Fill(1)]).areas(area);
+            self.workspace.draw(f, side, theme);
+            main
+        } else {
+            area
+        };
+        let expanded = self.expanded(main);
         let [head, body, foot] = Layout::vertical([
-            Constraint::Length(if expanded { 5 } else { 2 }),
+            Constraint::Length(if focus {
+                1
+            } else if expanded {
+                5
+            } else {
+                2
+            }),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
-        .areas(area);
-        let mut ribbon = self.header(f, head, theme, actor, body);
-        if !self.empty() {
-            self.panes(f, body, theme, wide, &mut ribbon);
-        }
-        let animate = !self.paused
-            && self.notice.is_none()
-            && !self.editing
-            && self.picker.is_none()
-            && self.launcher.is_none()
-            && self.response.is_none();
-        if !animate {
-            ribbon.paint(f.buffer_mut(), phase);
+        .areas(main);
+        let mut animation = None;
+        if focus {
+            let row = self.current().unwrap();
+            let title = field(row, if self.tab == 2 { "branch" } else { "title" });
+            let context = format!(
+                "  {}{}  ·  {}",
+                TABS[self.tab],
+                self.workspace.label(),
+                title
+            );
+            f.render_widget(
+                Line::from(vec![Span::styled(" Focus ", theme.badge()), context.bold()]),
+                head,
+            );
+            self.detail(f, body, theme);
+        } else {
+            let mut ribbon = self.header(f, head, theme, actor, body);
+            if self.empty() && self.workspace.scope.project.is_some() {
+                f.render_widget(
+                    Line::from(format!("Scope{}  ·  p switch", self.workspace.label()))
+                        .centered()
+                        .fg(theme.muted),
+                    Rect::new(head.x, head.bottom() - 1, head.width, 1),
+                );
+            }
+            if !self.empty() {
+                self.panes(f, body, theme, main.width >= 94, &mut ribbon);
+            }
+            if !self.paused
+                && self.notice.is_none()
+                && !self.editing
+                && self.picker.is_none()
+                && self.launcher.is_none()
+                && self.response.is_none()
+                && self.palette.is_none()
+                && !self.workspace.choosing()
+            {
+                animation = Some(motion::Animation::Ribbon(ribbon));
+            } else {
+                ribbon.paint(f.buffer_mut(), phase);
+            }
         }
         let help = if let Some(notice) = &self.notice {
             notice.clone()
@@ -700,6 +846,10 @@ impl App {
                 .unwrap_or_default()
         } else if self.editing {
             "Type to filter   Enter apply   Esc clear".to_string()
+        } else if focus {
+            "z restore   jk move   ^P commands   q quit".to_string()
+        } else if self.workspace.choosing() {
+            "↑↓ select   Enter apply   Esc cancel".to_string()
         } else {
             self.shortcuts(f, foot, actor, theme);
             String::new()
@@ -716,7 +866,17 @@ impl App {
         if let Some(form) = &mut self.response {
             form.draw(f, theme);
         }
-        animate.then_some(motion::Animation::Ribbon(ribbon))
+        if self.workspace.choosing() && !pinned {
+            self.workspace.draw(
+                f,
+                area.centered(Constraint::Length(48), Constraint::Length(22)),
+                theme,
+            );
+        }
+        if let Some(palette) = &self.palette {
+            palette.draw(self, f, actor, theme);
+        }
+        animation
     }
 
     fn panes(
@@ -747,7 +907,8 @@ impl App {
         } else {
             String::new()
         };
-        let border = panel(format!("{label}  {count}{filter}"), theme)
+        let scope = self.workspace.label();
+        let border = panel(format!("{label}  {count}{filter}{scope}"), theme)
             .border_style(Style::new().fg(theme.accent));
         let inner = border.inner(left);
         if self.rows.is_empty() {
@@ -951,6 +1112,93 @@ mod tests {
         assert!(swatches.all(|c| !c.modifier.contains(Modifier::REVERSED)));
     }
 
+    #[tokio::test]
+    async fn palette_filters_commands_and_keeps_launch_review_local() {
+        use KeyCode::*;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: dir.path(),
+            actor: "lead".into(),
+            auto_start: false,
+        };
+        let mut app = App::default();
+        app.replace(vec![json!({"task_id":3,"project":"demo","worker":"a","title":"Title","state":"assigned","lead":"lead"})]);
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        app.input(&client, KeyEvent::new(Char('p'), KeyModifiers::CONTROL))
+            .await
+            .unwrap();
+        assert!(screen(&mut app, 42, 13).contains("Command palette"));
+        assert!(screen(&mut app, 120, 35).contains("/dispatch"));
+        app.palette.as_mut().unwrap().paste("not-a-command");
+        app.input(&client, key(Enter)).await.unwrap();
+        assert!(screen(&mut app, 42, 13).contains("No matching commands"));
+        app.input(&client, key(Esc)).await.unwrap();
+        for c in ":/dispatch".chars() {
+            app.input(&client, key(Char(c))).await.unwrap();
+        }
+        app.input(&client, key(Enter)).await.unwrap();
+        assert!(screen(&mut app, 110, 27).contains("Dispatch task #3"));
+        app.input(&client, key(Esc)).await.unwrap();
+        assert_eq!(app.key(), Some(3));
+        assert!(!dir.path().join("jobctl.db").exists());
+        app.live = Some(live::Monitor::default());
+        let mut palette = Palette::default();
+        palette.paste("/back");
+        assert_eq!(palette.input(&app, "lead", key(Enter)), Some(Char('f')));
+    }
+
+    #[tokio::test]
+    async fn layout_roundtrips_and_project_cursor_tracks_refresh() {
+        use KeyCode::*;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: dir.path(),
+            actor: "lead".into(),
+            auto_start: false,
+        };
+        let mut app = App::default();
+        let group = |p: &str| {
+            serde_json::from_value(
+                json!({"project":p,"worker":"sam","open":2,"running":1,"blocked":1,"submitted":0}),
+            )
+            .unwrap()
+        };
+        app.workspace.update(vec![group("beta")]);
+        app.replace(vec![json!({"task_id":7,"title":"Keep this title"})]);
+        app.event = json!({"task_id":7,"body":"A long report"});
+        assert!(screen(&mut app, 122, 18).contains("All projects"));
+        assert!(!screen(&mut app, 121, 18).contains("All projects"));
+        app.workspace.open();
+        assert!(screen(&mut app, 42, 13).contains("All projects"));
+        app.workspace.input(Down);
+        app.workspace.input(Down);
+        app.workspace.update(vec![group("alpha"), group("beta")]);
+        assert!(app.workspace.input(Enter));
+        assert_eq!(app.workspace.scope.project.as_deref(), Some("beta"));
+        assert_eq!(app.workspace.scope.worker.as_deref(), Some("sam"));
+        app.input(&client, KeyEvent::new(Char('s'), KeyModifiers::CONTROL))
+            .await
+            .unwrap();
+        app.input(&client, KeyEvent::new(Char('z'), KeyModifiers::NONE))
+            .await
+            .unwrap();
+        let focused = screen(&mut app, 132, 24);
+        assert!(focused.contains("Focus") && focused.contains("A long report"));
+        assert!(!focused.contains("All projects") && !focused.contains("Tasks  1"));
+        let saved = Workspace::load(dir.path());
+        assert!(saved.prefs.focus && saved.prefs.collapsed);
+        assert_eq!(saved.scope, Scope::default());
+        app.input(&client, KeyEvent::new(Esc, KeyModifiers::NONE))
+            .await
+            .unwrap();
+        assert!(!Workspace::load(dir.path()).prefs.focus);
+        assert_eq!(app.key(), Some(7));
+        app.switch(2);
+        assert_eq!(app.workspace.scope.project.as_deref(), Some("beta"));
+        assert!(app.workspace.prefs.collapsed);
+        std::fs::write(dir.path().join("layout.json"), "{").unwrap();
+        assert!(!Workspace::load(dir.path()).prefs.collapsed);
+    }
     #[tokio::test]
     async fn vim_keys_navigate_without_dispatching_or_editing_text() {
         let home = tempfile::tempdir().unwrap();

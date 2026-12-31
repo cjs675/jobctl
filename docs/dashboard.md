@@ -7,6 +7,22 @@ Run `jobctl` or `jobctl ui` to start the daemon and open the dashboard. Press **
 
 ![The jobctl dashboard showing a worker report, event history and the animated Runs view](./images/dashboard.gif)
 
+## Find commands and switch projects
+
+The workspace controls below require **jobctl 0.3 or later**. Check `jobctl --version`. If your [installed version](/install) is older, [build the current checkout](/install#build-from-source). Let active workers finish and run `jobctl daemon stop` before reopening the dashboard with the new version.
+
+**Command palette.** Press **Ctrl+P** or `:` from the dashboard or live monitor. Type a name or description, move with ↑ / ↓ or Tab / Shift+Tab, and press Enter. Esc cancels. A leading slash is optional inside the palette. On the dashboard, `/` still filters the current tab.
+
+Try `/project`, `/focus`, `/theme` or `/live`. Press `?` for keyboard help. Commands reflect the current selection. For example, `/dispatch` appears when you lead an assigned task on Board. Both `/new` and `/dispatch` open a form and require review before starting work.
+
+**Projects.** Press `p` and use `j` / `k` or the arrow keys to select a project or worker. Press Enter to apply the selection to Board, Inbox and Runs. Pick **All projects** to reset it. New tasks inherit the selected labels, which you can edit. Check the repository before dispatching. Selecting a project does not change the working directory.
+
+The sidebar shows open task counts by project. Worker symbols show blocked `?`, submitted `◆`, running `●`, assigned `○` or approved `✓` work in that priority order. Totals below the tree cover all projects. The live monitor also covers all projects.
+
+**Layout.** Press **Ctrl+S** or choose `/sidebar` to show or hide the sidebar. It appears alongside the dashboard at 122 columns by 18 rows or larger when tasks exist. On smaller screens, `p` opens a temporary project list.
+
+Press `z` to fill the dashboard with the selected task, inbox message or run. Use `j` / `k` to change rows and `h` / `l` to browse task history. Press `z` or Esc to return. jobctl saves the sidebar and focus preferences in `$JOBCTL_HOME/layout.json`. The selected project and worker only apply to the current session.
+
 ## Read the dashboard
 
 The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The ribbon picks up the theme's error, warning or success color for failures, blocked tasks or questions, and submissions, in that order of priority. The active count reflects the loaded list, and the Inbox badge shows unread events.
@@ -47,6 +63,9 @@ Vim keys work alongside the arrow keys. Type `gg` as two consecutive presses of 
 
 | Key | Action |
 | --- | --- |
+| Ctrl+P or `:`, `?` | Open the command palette or shortcut help |
+| `p`, Ctrl+S | Choose a project or worker, toggle the sidebar |
+| `z` | Toggle focus mode |
 | `1` / `2` / `3`, Tab | Switch between Board, Inbox and Runs |
 | `gt` / `gT` | Next or previous tab |
 | `n` on Board | Create a task and launch it in a new worktree |

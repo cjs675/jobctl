@@ -180,10 +180,13 @@ impl App {
         } else if self.tab == 1 && !self.rows.is_empty() {
             add("a", "ack");
         }
+        add("^P", "commands");
         add("f", "live");
         if !self.rows.is_empty() {
+            add("z", "focus");
             add("/", "find");
         }
+        add("p", "projects");
         add("t", "theme");
         if !self.expanded(f.area()) {
             add("v", "motion");

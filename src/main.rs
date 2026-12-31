@@ -122,6 +122,12 @@ enum DaemonAction {
     Stop,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Scope {
+    project: Option<String>,
+    worker: Option<String>,
+}
+
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
@@ -157,6 +163,9 @@ enum Command {
         #[serde(flatten)]
         options: DispatchOptions,
     },
+    // The dashboard needs project and worker filters before each tab's row limit.
+    #[command(skip)]
+    Workspace { scope: Scope, tab: usize },
     /// Inspect tracked worker sessions and worktrees
     Runs { task: Option<i64> },
     /// Begin an assigned task

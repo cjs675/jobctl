@@ -1,6 +1,6 @@
 [package]
 name = "jobctl"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Local, model-agnostic development orchestration"
 repository = "https://github.com/cjs675/jobctl"

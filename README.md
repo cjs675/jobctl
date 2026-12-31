@@ -21,6 +21,8 @@ You can also [download a release](https://github.com/cjs675/jobctl/releases/late
 
 The dashboard starts the daemon in the background. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission. **q** returns to your shell while workers continue. Press **Ctrl+C** twice to stop an idle daemon and exit.
 
+On the [development branch](https://github.com/cjs675/jobctl/tree/main), press **Ctrl+P** for commands, **p** for projects, or **z** to focus on a task. [Explore the dashboard](https://docs.jobctl.systems/dashboard#find-commands-and-switch-projects).
+
 Automatic dispatch uses your installed worker CLI and can spend model credits. [Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account.
 
 [Dashboard shortcuts](https://docs.jobctl.systems/dashboard) · [Troubleshooting](https://docs.jobctl.systems/troubleshooting) · [Development](docs/development.md)

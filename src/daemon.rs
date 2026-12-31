@@ -68,6 +68,7 @@ pub async fn call(home: &Path, request: Request, auto_start: bool) -> Result<Val
             "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
         }
         Command::Daemon { .. } => "No daemon response. If upgrading from v0.1, stop the old foreground daemon with Ctrl+C.",
+        Command::Workspace { .. } => "Dashboard unavailable. After workers finish, run `jobctl daemon stop` and reopen jobctl to upgrade the daemon.",
         Command::Live => "Live view unavailable. Restart the daemon with the updated jobctl serve.",
         Command::Respond { .. } => "Response lost. Check history and restart outdated daemons.",
         _ => "daemon connection lost",

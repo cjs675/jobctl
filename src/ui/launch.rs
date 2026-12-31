@@ -34,7 +34,7 @@ const LABELS: [&str; 7] = [
 pub(super) enum Outcome {
     Editing,
     Cancelled,
-    Queued(i64),
+    Queued(i64, Option<crate::Scope>),
 }
 
 struct Review {
@@ -66,6 +66,13 @@ fn expand(path: &str) -> PathBuf {
 }
 
 impl Launcher {
+    pub fn scoped(scope: &crate::Scope) -> Self {
+        let mut form = Self::default();
+        form.values[PROJECT] = scope.project.clone().unwrap_or_default();
+        form.values[WORKER] = scope.worker.clone().unwrap_or_default();
+        form
+    }
+
     pub fn existing(row: &Value, actor: &str) -> Result<Self> {
         ensure!(
             row["state"] == "assigned",
@@ -166,6 +173,10 @@ impl Launcher {
             options.repo == repo && options.base == base,
             "HEAD changed. Review again."
         );
+        let scope = assignment.as_ref().map(|a| crate::Scope {
+            project: Some(a.project.clone()),
+            worker: Some(a.worker.clone()),
+        });
         let command = if let Some(assignment) = assignment {
             Command::Launch {
                 assignment,
@@ -182,6 +193,7 @@ impl Launcher {
             reply["task_id"]
                 .as_i64()
                 .context("Check Board before retrying")?,
+            scope,
         ))
     }
 
