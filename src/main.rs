@@ -1,9 +1,9 @@
 mod daemon;
-mod opencode;
 mod output;
 mod store;
 mod theme;
 mod ui;
+mod worker;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -70,18 +70,29 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         spec: Option<String>,
     },
-    /// Run an assigned task in a new OpenCode session and Git worktree
+    /// Run an assigned task in a new session and Git worktree
+    // Old daemons ignore unknown fields. A new wire tag prevents accidental OpenCode dispatch.
+    #[serde(rename = "dispatch_v2", alias = "dispatch")]
     Dispatch {
         task: i64,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
-        /// Override the OpenCode default with provider/model
+        /// Worker CLI to launch
+        #[arg(
+            long,
+            visible_alias = "harness",
+            value_enum,
+            default_value = "opencode"
+        )]
+        #[serde(default)]
+        backend: worker::Backend,
+        /// Model accepted by the worker CLI (provider/model for OpenCode)
         #[arg(long)]
         model: Option<String>,
         #[arg(skip)]
         base: String,
     },
-    /// Inspect tracked OpenCode sessions and worktrees
+    /// Inspect tracked worker sessions and worktrees
     Runs { task: Option<i64> },
     /// Begin an assigned task
     Start { task: i64 },
@@ -181,9 +192,9 @@ async fn run() -> Result<()> {
                 "--repo '{}' must be a directory.",
                 repo.display()
             );
-            *repo = PathBuf::from(opencode::git(repo, &["rev-parse", "--show-toplevel"]).await?)
+            *repo = PathBuf::from(worker::git(repo, &["rev-parse", "--show-toplevel"]).await?)
                 .canonicalize()?;
-            *base = opencode::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+            *base = worker::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
         }
         _ => {}
     }

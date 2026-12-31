@@ -1,6 +1,18 @@
+use crate::daemon::{Envelope, Mailbox};
+use crate::{Command as Action, Request, store::Store};
 use anyhow::{Context, Result, ensure};
-use std::{path::Path, time::Duration};
-use tokio::{process::Command, time::timeout};
+use clap::ValueEnum;
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{process::Command, sync::oneshot, time::timeout};
+
+mod cli;
+mod opencode;
 
 pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
     let out = timeout(
@@ -36,12 +48,34 @@ pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
 }
 
-use crate::{Command as Action, Request, store::Store};
-use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::{Value, json};
-use std::path::PathBuf;
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, ValueEnum, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    #[default]
+    Opencode,
+    Agy,
+    Codex,
+}
+
+impl Backend {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Opencode => "opencode",
+            Self::Agy => "agy",
+            Self::Codex => "codex",
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for Backend {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Self::from_str(value.as_str()?, false)
+            .map_err(|e| rusqlite::types::FromSqlError::Other(e.into()))
+    }
+}
 
 pub struct Run {
+    backend: Backend,
     task: i64,
     repo: PathBuf,
     base: String,
@@ -66,6 +100,7 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
     let Action::Dispatch {
         task,
         repo,
+        backend,
         model,
         base,
     } = &req.command
@@ -96,7 +131,13 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
         "invalid repository or commit"
     );
     if let Some(m) = model {
-        parse_model(m)?;
+        ensure!(
+            !m.trim().is_empty() && !m.starts_with('-') && !m.contains(char::is_control),
+            "invalid worker model"
+        );
+        if *backend == Backend::Opencode {
+            opencode::parse_model(m)?;
+        }
     }
     let suffix: String = tx.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0))?;
     let name = format!("jobctl-{task}-{suffix}");
@@ -106,10 +147,11 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
         .join(&name);
     let branch = format!("exp/{name}");
     tx.execute(
-        "INSERT INTO runs(task_id,repo,base,branch,worktree,model,input_event,prompt_id,phase)
-        VALUES(?,?,?,?,?,?,?,'msg_'||lower(hex(randomblob(16))),'queued')",
+        "INSERT INTO runs(task_id,backend,repo,base,branch,worktree,model,input_event,prompt_id,phase)
+        VALUES(?,?,?,?,?,?,?,?,'msg_'||lower(hex(randomblob(16))),'queued')",
         params![
             task,
+            backend.name(),
             repo.to_str(),
             base,
             branch,
@@ -125,21 +167,12 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
             task,
             lead,
             worker,
-            format!("OpenCode dispatch on {branch} at {base}")
+            format!("{} dispatch on {branch} at {base}", backend.name())
         ],
     )?;
     Ok(
-        json!({"task_id":task,"event_id":tx.last_insert_rowid(),"phase":"queued","worktree":tree,"branch":branch,"base":base}),
+        json!({"backend":backend,"task_id":task,"event_id":tx.last_insert_rowid(),"phase":"queued","worktree":tree,"branch":branch,"base":base}),
     )
-}
-
-fn parse_model(m: &str) -> Result<Value> {
-    let (provider, id) = m.split_once('/').context("expected provider/model")?;
-    ensure!(
-        !provider.is_empty() && !id.is_empty() && !m.contains(char::is_whitespace),
-        "expected provider/model"
-    );
-    Ok(json!({"providerID":provider,"id":id}))
 }
 
 impl Store {
@@ -147,7 +180,7 @@ impl Store {
         let tx = self.0.transaction()?;
         let jobs = tx
             .prepare(
-                "SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase
+                "SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend
             FROM runs r JOIN events e ON e.id=r.input_event
             WHERE phase='queued' OR (? AND phase IN ('preparing','watching'))",
             )?
@@ -163,6 +196,7 @@ impl Store {
                     prompt_id: r.get(7)?,
                     input: r.get(8)?,
                     phase: r.get(9)?,
+                    backend: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -178,10 +212,11 @@ impl Store {
 
     pub fn progress(&mut self, task: i64, id: &str, change: Progress) -> Result<bool> {
         let tx = self.0.transaction()?;
-        let (worker,lead):(String,String)=tx.query_row(
+        let (worker, lead): (String, String) = tx.query_row(
             "SELECT worker,lead FROM tasks t JOIN runs r ON r.task_id=t.id
              WHERE t.id=? AND r.prompt_id=? AND t.state='running' AND phase IN ('preparing','watching')",
-            params![task,id],|r|Ok((r.get(0)?,r.get(1)?))).context("stale run")?;
+            params![task, id], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).context("stale run")?;
         let (phase, event) = match change {
             Progress::Created(session) => {
                 tx.execute(
@@ -212,9 +247,6 @@ impl Store {
     }
 }
 
-use crate::daemon::{Envelope, Mailbox};
-use tokio::sync::oneshot;
-
 impl Run {
     async fn record(&self, tx: &Mailbox, change: Progress) -> Result<()> {
         let (send, read) = oneshot::channel();
@@ -235,7 +267,8 @@ impl Run {
         let change = match self.execute(&tx).await {
             Ok(change) => change,
             Err(e) => Progress::Failed(format!(
-                "OpenCode: {}. Check `jobctl runs {}` before retrying.",
+                "{}: {}. Check `jobctl runs {}` before retrying.",
+                self.backend.name(),
                 e.to_string().lines().next().unwrap_or("worker failed"),
                 self.task
             )),
@@ -264,158 +297,40 @@ impl Run {
                     ],
                 )
                 .await?;
-                let mut body = json!({"title":format!("jobctl #{} · {}",self.task,self.branch),
-                    "location":{"directory":self.tree}});
-                if !self.model.is_empty() {
-                    body["model"] = parse_model(&self.model)?;
-                }
-                let info = self.api("/api/session", Some(body)).await?;
-                let directory = info["location"]["directory"]
-                    .as_str()
-                    .context("missing session directory")?;
-                ensure!(
-                    Path::new(directory).canonicalize()? == self.tree,
-                    "incorrect session worktree"
-                );
-                self.session = info["id"]
-                    .as_str()
-                    .context("missing session ID")?
-                    .to_owned();
-                ensure!(
-                    self.session.starts_with("ses")
-                        && self
-                            .session
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
-                    "invalid session ID"
-                );
-                self.record(tx, Progress::Created(self.session.clone()))
-                    .await?;
             }
             ensure!(
                 git(&self.tree, &["branch", "--show-current"]).await? == self.branch,
                 "worktree branch changed"
             );
-            let text = format!(
-                "You are the worker on task {}. Work only in this worktree on {}. \
-                Keep changes local, commit your work, never push or merge. Do not invoke jobctl. \
-                Report outcomes, checks, commit IDs and remaining risks in the final reply. \
-                If you need a decision or cannot complete the task start the final reply with BLOCKED: and state why.\n\n{}",
-                self.task, self.branch, self.input
-            );
-            let payload = json!({"text":text,"id":self.prompt_id});
-            ensure!(
-                serde_json::to_vec(&payload)?.len() < 120_000,
-                "prompt exceeds local CLI argument limit"
-            );
-            let response = self
-                .api(
-                    &format!("/api/session/{}/prompt", self.session),
-                    Some(payload),
-                )
-                .await?;
-            ensure!(
-                response["sessionID"] == self.session && response["id"] == self.prompt_id,
-                "prompt acknowledgement mismatch"
-            );
-            self.record(tx, Progress::Watching).await?;
         }
-        // Reads are safe to retry. Never resend a prompt on a transport error.
-        let mut failures = 0;
-        loop {
-            let path = format!("/api/session/{}/message?order=desc&limit=100", self.session);
-            match self.api(&path, None).await {
-                Ok(data) => {
-                    failures = 0;
-                    if let Some(result) = completed(&data, &self.prompt_id)? {
-                        return Ok(result);
-                    }
-                }
-                Err(e) if failures >= 2 => return Err(e),
-                Err(_) => failures += 1,
-            }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+        match self.backend {
+            Backend::Opencode => self.opencode_turn(tx).await,
+            Backend::Agy | Backend::Codex => self.cli_turn(tx).await,
         }
     }
 
-    async fn api(&self, path: &str, body: Option<Value>) -> Result<Value> {
-        let mut cmd = Command::new("opencode");
-        cmd.current_dir(&self.tree).kill_on_drop(true).args([
-            "api",
-            if body.is_some() { "POST" } else { "GET" },
-            path,
-        ]);
-        if let Some(body) = body {
-            cmd.arg("--data").arg(body.to_string());
-        }
-        let out = timeout(Duration::from_secs(30), cmd.output())
-            .await
-            .context("OpenCode API timed out")?
-            .context("could not launch opencode api")?;
-        ensure!(
-            out.status.success(),
-            "opencode api {path} failed ({})",
-            out.status
-        );
-        let mut response: Value =
-            serde_json::from_slice(&out.stdout).context("expected JSON from OpenCode")?;
-        ensure!(
-            response.get("data").is_some(),
-            "missing OpenCode response data at {path}"
-        );
-        Ok(response["data"].take())
+    fn prompt(&self) -> String {
+        format!(
+            "You are the worker on task {}. Work only in this worktree on {}. \
+                Keep changes local, commit your work when permitted, never push or merge. Do not invoke jobctl. \
+                Report outcomes, checks, commit IDs and remaining risks in the final reply. \
+                If you need a decision or cannot complete the task start the final reply with BLOCKED: and state why.\n\n{}",
+            self.task, self.branch, self.input
+        )
     }
 }
 
-fn completed(data: &Value, prompt_id: &str) -> Result<Option<Progress>> {
-    let messages = data.as_array().context("expected OpenCode messages")?;
-    let Some(index) = messages
-        .iter()
-        .position(|m| m["type"] == "user" && m["id"] == prompt_id)
-    else {
+impl Progress {
+    fn reply(text: &str) -> Result<Self> {
+        let text = text.trim();
         ensure!(
-            messages.len() < 100,
-            "prompt fell outside the message window"
+            !text.is_empty() && text.len() <= crate::MAX_BODY,
+            "empty or oversized reply"
         );
-        return Ok(None);
-    };
-    let turn = &messages[..index];
-    ensure!(
-        !turn.iter().any(|m| m["type"] == "user"),
-        "another user message interrupted this turn"
-    );
-    let Some(idle) = turn.iter().find(|m| m["type"] == "idle") else {
-        return Ok(None);
-    };
-    ensure!(
-        idle["outcome"] == "succeeded",
-        "OpenCode outcome {}",
-        idle["outcome"]
-    );
-    let reply = turn
-        .iter()
-        .find(|m| m["type"] == "assistant")
-        .context("missing assistant reply")?;
-    ensure!(
-        reply["finish"] == "stop" && reply["error"].is_null(),
-        "incomplete assistant reply"
-    );
-    let text = reply["content"]
-        .as_array()
-        .context("missing assistant content")?
-        .iter()
-        .filter(|part| part["type"] == "text")
-        .filter_map(|part| part["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = text.trim();
-    ensure!(
-        !text.is_empty() && text.len() <= crate::MAX_BODY,
-        "empty or oversized reply"
-    );
-    Ok(Some(if text.starts_with("BLOCKED:") {
-        Progress::Blocked(text.into())
-    } else {
-        Progress::Submitted(text.into())
-    }))
+        Ok(if text.starts_with("BLOCKED:") {
+            Progress::Blocked(text.into())
+        } else {
+            Progress::Submitted(text.into())
+        })
+    }
 }

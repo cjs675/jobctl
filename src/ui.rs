@@ -292,7 +292,7 @@ fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
     let detail = match tab {
         0 => format!("{}  ·  {}", get("project"), get("worker")),
         1 => format!("#{}  ·  {}", get("task_id"), get("sender")),
-        _ => get("model"),
+        _ => format!("{}  {}", get("backend"), get("model")),
     };
     let title = get(if tab == 2 { "branch" } else { "title" });
     let color = theme.tint(&status);
@@ -376,7 +376,7 @@ impl App {
         let label = match self.tab {
             0 => "Tasks",
             1 => "Unread",
-            _ => "OpenCode",
+            _ => "Workers",
         };
         let filter = if self.editing || !self.filter.is_empty() {
             format!("   /{}{}", self.filter, if self.editing { "▏" } else { "" })
@@ -447,7 +447,7 @@ impl App {
         let mut lines = vec![];
         let title = if self.tab == 2 {
             for key in [
-                "phase", "branch", "worktree", "base", "session", "model", "repo",
+                "phase", "backend", "branch", "worktree", "base", "session", "model", "repo",
             ] {
                 let mut value = field(row, key);
                 if value.is_empty() {

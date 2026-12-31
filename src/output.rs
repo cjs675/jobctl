@@ -52,9 +52,12 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
             });
             if row.get("phase").is_some() {
                 println!(
-                    "  {id}  {:<10} {}  {}\n      {}",
+                    "  {id}  {:<10} {}  {}  {}\n      {}  {}\n      {}",
                     get("phase"),
+                    get("backend"),
+                    get("model"),
                     get("branch"),
+                    get("base"),
                     get("session"),
                     get("worktree")
                 );
@@ -110,7 +113,8 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
         );
         if reply.get("worktree").is_some() {
             println!(
-                "    {}  {}",
+                "    {}  {}  {}",
+                field(reply, "backend"),
                 field(reply, "branch"),
                 field(reply, "worktree")
             );

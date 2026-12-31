@@ -460,3 +460,158 @@ fn theme_selection_is_local_persistent_and_validated() {
     assert_eq!(run(h, &["theme", "Mint"]), initial);
     assert!(!h.join("jobctl.db").exists());
 }
+
+fn cli_fixture(h: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fixture(h);
+    for backend in ["codex", "agy"] {
+        let fake = h.join(backend);
+        std::fs::write(&fake, include_str!("fake_worker.py")).unwrap();
+        std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+fn launch(h: &Path, backend: &str, title: &str) -> String {
+    let id = run(h, &["assign", "demo", "worker", title])["task_id"].to_string();
+    let job = run(
+        h,
+        &[
+            "dispatch",
+            &id,
+            "--backend",
+            backend,
+            "--model",
+            "tiny",
+            "--repo",
+            h.join("repo").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(job["backend"], backend);
+    id
+}
+
+#[test]
+fn cli_workers_resume_exact_sessions_across_restarts() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start(h);
+    let jobs = [
+        ("agy", launch(h, "agy", "Ask first")),
+        ("codex", launch(h, "codex", "Ask first")),
+    ];
+    for (_, id) in &jobs {
+        wait_phase(h, id, "blocked");
+    }
+    drop(server);
+    let _server = start(h);
+    for (backend, id) in jobs {
+        let status = run(h, &["runs", &id]);
+        assert_eq!(status[0]["backend"], backend);
+        assert_eq!(status[0]["session"], "0199a213-81c0-7800-8aa1-bbab2a035a53");
+        run(h, &["answer", &id, "blue"]);
+        wait_phase(h, &id, "submitted");
+        run(h, &["revise", &id, "Add tests"]);
+        wait_phase(h, &id, "submitted");
+        let tree = Path::new(status[0]["worktree"].as_str().unwrap());
+        let prompts = std::fs::read_to_string(tree.join(".prompts")).unwrap();
+        assert_eq!(prompts.lines().count(), 3);
+        assert!(prompts.contains("blue") && prompts.contains("Add tests"));
+        assert_eq!(
+            run(h, &["history", &id])[6]["preview"],
+            format!("Completed {backend}")
+        );
+        run(h, &["approve", &id, "Reviewed"]);
+    }
+    assert_eq!(
+        run(h, &["recall", "demo", "private"]),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn cli_workers_require_a_complete_successful_turn() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let id = launch(h, "agy", "Wrong directory");
+    wait_phase(h, &id, "failed");
+    assert!(
+        run(h, &["history", &id])[2]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("incorrect agy session worktree")
+    );
+    for backend in ["codex", "agy"] {
+        for title in [
+            "Malformed",
+            "Incomplete",
+            "Fail",
+            "Wrong session",
+            "Exit error",
+        ] {
+            let id = launch(h, backend, title);
+            wait_phase(h, &id, "failed");
+            let history = run(h, &["history", &id]);
+            assert_eq!(history[2]["kind"], "failed");
+            assert!(!history[2]["preview"].as_str().unwrap().contains("private"));
+        }
+    }
+}
+
+#[test]
+fn schema_upgrade_keeps_existing_opencode_sessions() {
+    let dir = home();
+    let h = dir.path();
+    let db = rusqlite::Connection::open(h.join("jobctl.db")).unwrap();
+    db.execute_batch(include_str!("../migrations/001.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../migrations/002.sql"))
+        .unwrap();
+    db.execute_batch("INSERT INTO tasks VALUES (1,'demo','lead','worker','Audit','submitted');
+      INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(1,'assigned','lead','worker','Audit');
+      INSERT INTO runs(task_id,repo,base,branch,worktree,model,session,prompt_id,input_event,phase)
+      VALUES(1,'repo','sha','branch','worktree','provider/model','ses_existing','msg_one',1,'submitted');").unwrap();
+    drop(db);
+    let _server = start(h);
+    let jobs = run(h, &["runs"]);
+    assert_eq!(jobs[0]["backend"], "opencode");
+    assert_eq!(jobs[0]["session"], "ses_existing");
+    assert_eq!(jobs[0]["phase"], "submitted");
+    assert_eq!(run(h, &["history", "1"])[0]["preview"], "Audit");
+}
+
+#[test]
+fn lost_cli_stream_is_reported_without_replaying_the_turn() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start(h);
+    let id = launch(h, "codex", "Initial task");
+    wait_phase(h, &id, "submitted");
+    let tree = Path::new(run(h, &["runs", &id])[0]["worktree"].as_str().unwrap()).to_owned();
+    drop(server);
+    // Simulate the persisted state when a daemon stops after seeing the thread ID.
+    let db = rusqlite::Connection::open(h.join("jobctl.db")).unwrap();
+    db.execute_batch("UPDATE runs SET phase='watching'; UPDATE tasks SET state='running';")
+        .unwrap();
+    drop(db);
+    let _server = start(h);
+    wait_phase(h, &id, "failed");
+    let history = run(h, &["history", &id]);
+    assert!(
+        history[3]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("lost the CLI stream")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join(".prompts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(run(h, &["board"])[0]["state"], "blocked");
+}

@@ -1,10 +1,10 @@
 # jobctl
 
-Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in OpenCode sessions with separate Git worktrees.
+Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in isolated Git worktrees through OpenCode, Antigravity CLI (agy) or Codex CLI.
 
 ## Start the daemon
 
-Build with recent stable Rust on macOS or Linux. SQLite and FTS5 are bundled. For automatic dispatch, put OpenCode on the daemon's PATH and configure its provider first. The manual workflow needs no model credentials.
+Build with recent stable Rust on macOS or Linux. SQLite and FTS5 are bundled. For automatic dispatch, install and sign in to the chosen worker CLI on the daemon’s PATH. The manual workflow needs no model credentials.
 
 ```sh
 cargo build --locked
@@ -47,23 +47,43 @@ jobctl theme terminal
 
 The preference lives in `$JOBCTL_HOME/theme` (default `~/.jobctl/theme`). It applies to new dashboard sessions and terminal command accents. The picker updates the current session immediately. JSON output stays unchanged.
 
-## Dispatch to OpenCode
+## Dispatch to a worker
+
+Assign a task to a label, then choose the executable with `--backend` (alias `--harness`). The label routes inbox messages and never selects a model or executable. OpenCode remains the default.
 
 ```sh
-jobctl assign lighter opencode-a "Investigate wallet cache invalidation" --spec SPEC.md
-jobctl dispatch 1 --repo ../lighter
-jobctl runs 1
+jobctl assign lighter worker-a "Investigate wallet cache invalidation"
+jobctl dispatch 1 --repo ../lighter --backend codex
+
+jobctl assign lighter worker-b "Review the options page for stale data"
+jobctl dispatch 2 --repo ../lighter --backend agy
+
+jobctl assign lighter worker-c "Trace startup requests" --spec SPEC.md
+jobctl dispatch 3 --repo ../lighter --backend opencode
+
+jobctl runs
 jobctl inbox --wait 300
 jobctl history 1
 ```
 
-- Omit `--spec` to use the title alone. The client copies the UTF-8 specification into the assignment.
-- Only the lead can dispatch an assigned task. The client resolves the repository and pins its current HEAD. Uncommitted files stay in the original checkout. The daemon provisions a sibling worktree and a unique `exp/jobctl-*` branch. Both survive review.
-- Dispatch queues work immediately. It uses the default OpenCode model unless you supply `--model provider/model`. **Dispatch, answers to worker questions and revision requests can consume model credits.** Polling and local search use no inference.
-- `jobctl runs` shows the branch, path, base commit, session ID and phase. A worker whose final reply begins with `BLOCKED:` sends a question. Use `jobctl answer 1 "Trace the spot balance cache"` to continue that session.
-- A complete reply becomes a submission. Inspect the worktree and independently verify the changes. Use `jobctl revise 1 "Add regression coverage"` to continue the session or `jobctl approve 1 "Verified locally"` to record acceptance. Approval leaves Git unchanged.
-- The daemon uses the installed `opencode api` command and OpenCode 2.7 message schema. It checks replies every five seconds, matches the originating prompt ID and stores only final text. The latest 100 messages must include the prompt. OpenCode controls permissions. Check its session for pending tool approvals if progress stops.
-- Restarting the daemon resumes monitoring acknowledged prompts. A crash during preparation, uncertain delivery, failed run or repeated API error creates a failure event and blocks the task. Check the existing session before taking over manually with `answer` or assigning a replacement. Failed sessions receive no automatic retries. Stopping jobctl does not cancel an OpenCode session.
+Omit `--spec` to send just the title. A specification is copied into the assignment. Only the lead can dispatch an assigned task. Each dispatch pins the selected repository’s HEAD and creates a sibling worktree and unique `exp/jobctl-*` branch. Uncommitted edits stay in the original checkout.
+
+| Backend | Interface | Model selection |
+| --- | --- | --- |
+| `opencode` | OpenCode 2.7 session API | `--model provider/model` |
+| `codex` | Codex CLI `exec` and `exec resume` with workspace-write sandbox | `--model` followed by a Codex model ID |
+| `agy` | Antigravity CLI with streaming JSON, `--sandbox` and `--mode accept-edits` | `--model` followed by a name from `agy models` |
+
+Omit `--model` to use the CLI’s configured default. Each CLI manages its own credentials. jobctl never adds flags to skip permissions. In noninteractive sessions, commands requiring approval can fail. Inspect the worktree for uncommitted edits even after a successful reply.
+
+### Review and recovery
+
+- **Dispatch, answers and revisions can consume model credits.** Monitoring and local search require no inference. Check the backend, model override, branch, path, base commit, session ID and phase in `jobctl runs` or the Runs tab.
+- A final reply beginning with `BLOCKED:` sends a question. Use `jobctl answer 1 "Trace the spot balance cache"` to resume that exact session. Use `jobctl revise 1 "Add regression coverage"` after a submission. Both reuse the same worktree and backend.
+- Review the work and verify it independently. `jobctl approve 1 "Verified locally"` records acceptance. The worktree and branch remain available for integration.
+- OpenCode runs are monitored every five seconds by prompt ID in the latest 100 messages. Restarting jobctl resumes monitoring acknowledged prompts. Check the OpenCode session for pending permissions if work stalls.
+- Codex and agy receive prompts on stdin. Each turn has a one-hour timeout. Only the final reply enters task history. If the daemon loses a subprocess stream, it reports a failure on restart and leaves the task blocked. Inspect the session and worktree before retrying. jobctl never automatically resends an uncertain prompt. A manual `answer` on a failed run returns control to the worker label without launching another process.
+- **Upgrading from the OpenCode-only version** — stop the previous daemon and start the rebuilt `jobctl serve`. The schema upgrade labels existing runs as OpenCode. The new dispatch protocol prevents older daemons from silently misrouting tasks.
 
 ## Manual handoff
 
@@ -110,4 +130,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Tests use temporary Unix sockets and Git worktrees with an offline Python 3 fixture in place of OpenCode. They need no external model.
+Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of the three worker CLIs. They need no external model.

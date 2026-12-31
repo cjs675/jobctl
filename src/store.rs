@@ -15,11 +15,14 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1 | 2 => (),
+            1..=3 => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {
             db.execute_batch(include_str!("../migrations/002.sql"))?;
+        }
+        if version < 3 {
+            db.execute_batch(include_str!("../migrations/003.sql"))?;
         }
         Ok(Self(db))
     }
@@ -32,7 +35,7 @@ impl Store {
         match command {
             Serve | Ui | Theme { .. } => bail!("expected a daemon request"),
             Runs { task } => list(
-                db, "SELECT task_id,repo,base,branch,worktree,model,session,phase,updated_at FROM runs
+                db, "SELECT task_id,backend,repo,base,branch,worktree,model,session,phase,updated_at FROM runs
                      WHERE ?1 IS NULL OR task_id=?1 ORDER BY task_id DESC LIMIT 100", params![task],
             ),
             Board { project } => list(
@@ -90,7 +93,7 @@ impl Store {
             _ => {
                 let tx = self.0.transaction()?;
                 let result = if matches!(command, Dispatch { .. }) {
-                    crate::opencode::dispatch(&tx,request)?
+                    crate::worker::dispatch(&tx,request)?
                 } else {
                     apply(&tx,actor,command)?
                 };
@@ -235,7 +238,7 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id=? AND phase IN ('queued','preparing','watching'))",[id],|r|r.get(0))?;
         ensure!(
             !active,
-            "OpenCode is handling task {id}. Check `jobctl runs {id}`."
+            "A worker is handling task {id}. Check `jobctl runs {id}`."
         );
         tx.execute("UPDATE tasks SET state=? WHERE id=?", params![to, id])?;
         (id, kind, to, recipient, body)

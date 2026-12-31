@@ -22,7 +22,7 @@ pub enum Envelope {
     Update(
         i64,
         String,
-        crate::opencode::Progress,
+        crate::worker::Progress,
         oneshot::Sender<Result<(), String>>,
     ),
 }
@@ -65,7 +65,13 @@ pub async fn call(home: &Path, request: Request) -> Result<Value> {
         receive(&mut stream, 8 * 1024 * 1024),
     )
     .await
-    .context("daemon response timed out. Check `jobctl board` before retrying.")??;
+    .context("daemon response timed out. Check `jobctl board` before retrying.")?
+    .with_context(|| match request.command {
+        Command::Dispatch { .. } => {
+            "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
+        }
+        _ => "daemon connection lost",
+    })?;
     serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)
 }
 
@@ -102,7 +108,7 @@ pub async fn serve(home: &Path) -> Result<()> {
     // The store actor owns the only writer. SQLite never blocks Tokio's event loop.
     let runtime = tokio::runtime::Handle::current();
     let weak = tx.downgrade();
-    let spawn_jobs = move |jobs: Vec<crate::opencode::Run>| {
+    let spawn_jobs = move |jobs: Vec<crate::worker::Run>| {
         for job in jobs {
             runtime.spawn(job.supervise(weak.clone()));
         }
