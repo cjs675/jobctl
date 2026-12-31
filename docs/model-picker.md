@@ -27,7 +27,7 @@ Press `m` on an assigned task in the Board. Keep `/` for the existing filter. Of
 
 1. Show favorites and recent choices first. Group the rest by worker or provider. Show the worker beside every choice, even when two workers expose the same model. Group unknown providers under “CLI configured”.
 2. Ask the daemon which executables it can run. Offer the CLI default and manual entry for each usable worker. Add discovery where the CLI has a reliable listing command. Cache results, bound refresh time and keep the picker usable offline. Never probe availability by sending a prompt.
-3. Label the entry by what the worker accepts. OpenCode takes a provider/model pair. Claude Code accepts aliases. Amp takes a mode, which can change tools and instructions too. Show which choices come from manual entry. Leave uncertain account availability and cost marked unknown.
+3. Label the entry by what the worker accepts. OpenCode takes a provider/model pair. Pi also accepts model patterns, and Oh My Pi accepts configured roles. Claude Code accepts aliases. Amp takes a mode, which can change tools and instructions too. Show which choices come from manual entry. Leave uncertain account availability and cost marked unknown.
 4. Enter opens a review showing the task, repository, base commit, worker and selected override. Require an explicit dispatch action before creating a worktree or starting a billable turn. Esc leaves the task untouched.
 5. Remember favorites and recent choices locally by worker, provider when known, and model or mode. Save a project default only on request. Keep answers and revisions on the original session. Changing a preference affects future dispatches only.
 

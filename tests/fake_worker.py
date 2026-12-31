@@ -15,7 +15,7 @@ def option(name):
 
 backend = Path(sys.argv[0]).name
 args = sys.argv[1:]
-assert backend in ("agy", "codex", "claude", "hermes", "amp")
+assert backend in ("agy", "codex", "claude", "hermes", "amp", "pi", "omp")
 assert not any("dangerously" in arg or "yolo" in arg for arg in args)
 if backend == "amp" and "threads" in args:
     assert "--mode" not in args
@@ -38,6 +38,23 @@ elif backend == "hermes":
     session = "20261230_120000_a1b2c3"
     emit(type="system", subtype="init", session_id="")
     emit(type="text", text="private intermediate")
+elif backend in ("pi", "omp"):
+    assert option("--mode") == "json" and "--no-session" not in args
+    resumed = option("--session") if "--session" in args else None
+    cwd = Path.cwd().parent if prompt.endswith("Wrong directory") else Path.cwd()
+    emit(type="session", id=session, cwd=str(cwd), version=3)
+    emit(type="agent_start")
+    partial = dict(role="assistant", stopReason="stop",
+                   content=[dict(type="text", text="private intermediate")])
+    if backend == "pi":
+        emit(type="agent_end", messages=[partial], willRetry=True)
+        if prompt.endswith("Retry pending"):
+            sys.exit(0)
+        emit(type="agent_start")
+    else:
+        emit(type="agent_end", messages=[partial], isTerminal=False, yielded=False)
+        if prompt.endswith("Paused"):
+            sys.exit(0)
 else:
     if backend == "agy":
         assert "--sandbox" in args and option("--mode") == "accept-edits"
@@ -83,6 +100,8 @@ if prompt.endswith("Wrong session"):
     session = "0199a213-81c0-7800-8aa1-bbab2a035a54" if backend != "hermes" else "latest"
     if backend == "codex":
         emit(type="thread.started", thread_id=session)
+    elif backend in ("pi", "omp"):
+        emit(type="session", id=session, cwd=str(Path.cwd()))
 reply = "BLOCKED: choose color" if prompt.endswith("Ask first") else "Completed " + backend
 failed = prompt.endswith("Fail")
 if backend == "codex":
@@ -94,6 +113,19 @@ elif backend == "agy":
                                  "response": reply, "conversation_id": session})
 elif backend == "hermes":
     emit(type="result", session_id=session, exit_code=int(failed), text=reply)
+elif backend in ("pi", "omp"):
+    content = [dict(type="thinking", thinking="private reasoning"),
+               dict(type="text", text=reply[:4]), dict(type="text", text=reply[4:])]
+    reason = "length" if prompt.endswith("Truncated") else "error" if failed else "stop"
+    final = dict(role="assistant", content=content, stopReason=reason)
+    if prompt.endswith("Tool only"):
+        final = dict(role="toolResult", content=content)
+    if backend == "pi":
+        emit(type="agent_end", messages=[partial, final], willRetry=False)
+        if not prompt.endswith("Unsettled"):
+            emit(type="agent_settled", aborted=prompt.endswith("Aborted"))
+    else:
+        emit(type="agent_end", messages=[partial, final], isTerminal=True, yielded=True)
 else:
     emit(type="result", session_id=session, subtype="error" if failed else "success",
          is_error=failed, result=reply)

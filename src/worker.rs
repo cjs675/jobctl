@@ -59,6 +59,8 @@ pub enum Backend {
     Claude,
     Hermes,
     Amp,
+    Pi,
+    Omp,
 }
 
 impl Backend {
@@ -70,6 +72,8 @@ impl Backend {
             Self::Claude => "claude",
             Self::Hermes => "hermes",
             Self::Amp => "amp",
+            Self::Pi => "pi",
+            Self::Omp => "omp",
         }
     }
 }

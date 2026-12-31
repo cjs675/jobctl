@@ -15,7 +15,7 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=4 => (),
+            1..=5 => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {
@@ -26,6 +26,9 @@ impl Store {
         }
         if version < 4 {
             db.execute_batch(include_str!("../migrations/004.sql"))?;
+        }
+        if version < 5 {
+            db.execute_batch(include_str!("../migrations/005.sql"))?;
         }
         Ok(Self(db))
     }

@@ -461,10 +461,12 @@ fn theme_selection_is_local_persistent_and_validated() {
     assert!(!h.join("jobctl.db").exists());
 }
 
+const CLI_WORKERS: [&str; 7] = ["codex", "agy", "claude", "hermes", "amp", "pi", "omp"];
+
 fn cli_fixture(h: &Path) {
     use std::os::unix::fs::PermissionsExt;
     fixture(h);
-    for backend in ["codex", "agy", "claude", "hermes", "amp"] {
+    for backend in CLI_WORKERS {
         let fake = h.join(backend);
         std::fs::write(&fake, include_str!("fake_worker.py")).unwrap();
         std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -496,13 +498,7 @@ fn cli_workers_resume_exact_sessions_across_restarts() {
     let h = dir.path();
     cli_fixture(h);
     let server = start(h);
-    let jobs = [
-        ("claude", launch(h, "claude", "Ask first")),
-        ("hermes", launch(h, "hermes", "Ask first")),
-        ("amp", launch(h, "amp", "Ask first")),
-        ("agy", launch(h, "agy", "Ask first")),
-        ("codex", launch(h, "codex", "Ask first")),
-    ];
+    let jobs = CLI_WORKERS.map(|backend| (backend, launch(h, backend, "Ask first")));
     for (_, id) in &jobs {
         wait_phase(h, id, "blocked");
     }
@@ -543,7 +539,7 @@ fn cli_workers_require_a_complete_successful_turn() {
     let h = dir.path();
     cli_fixture(h);
     let _server = start(h);
-    for backend in ["claude", "amp", "agy"] {
+    for backend in ["claude", "amp", "agy", "pi", "omp"] {
         let id = launch(h, backend, "Wrong directory");
         wait_phase(h, &id, "failed");
         assert!(
@@ -553,7 +549,7 @@ fn cli_workers_require_a_complete_successful_turn() {
                 .contains(&format!("incorrect {backend} session worktree"))
         );
     }
-    for backend in ["codex", "agy", "claude", "hermes", "amp"] {
+    for backend in CLI_WORKERS {
         for title in [
             "Malformed",
             "Incomplete",
@@ -568,6 +564,30 @@ fn cli_workers_require_a_complete_successful_turn() {
             assert!(!history[2]["preview"].as_str().unwrap().contains("private"));
         }
     }
+}
+
+#[test]
+fn pi_workers_reject_partial_and_aborted_replies() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    for (backend, title) in [
+        ("pi", "Retry pending"),
+        ("pi", "Unsettled"),
+        ("pi", "Aborted"),
+        ("omp", "Paused"),
+        ("omp", "Truncated"),
+        ("omp", "Tool only"),
+    ] {
+        let id = launch(h, backend, title);
+        wait_phase(h, &id, "failed");
+        assert_eq!(run(h, &["board"])[0]["state"], "blocked");
+    }
+    assert_eq!(
+        run(h, &["recall", "demo", "private"]),
+        serde_json::json!([])
+    );
 }
 
 #[test]

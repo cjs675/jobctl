@@ -125,6 +125,17 @@ impl Run {
                     "content":[{"type":"text","text":prompt}]}})
                 )
             }
+            Backend::Pi | Backend::Omp => {
+                cmd.args(["--mode", "json"]);
+                if !self.model.is_empty() {
+                    cmd.arg("--model").arg(&self.model);
+                }
+                // --session-id may create a new conversation when the original is missing.
+                if !self.session.is_empty() {
+                    cmd.arg("--session").arg(&self.session);
+                }
+                prompt
+            }
             Backend::Opencode => unreachable!(),
         };
         Ok((cmd, input, last_message))
@@ -176,6 +187,38 @@ impl Run {
                 .as_str()
                 .context("missing CLI event type")?;
                 match (self.backend, kind) {
+                    (Backend::Pi | Backend::Omp, "session") => {
+                        ensure!(!started, "unexpected second session");
+                        ensure!(event["cwd"].is_string(), "missing session worktree");
+                        self.check_cwd(&event)?;
+                        self.identify(tx, &event["id"]).await?;
+                        started = true;
+                    }
+                    (Backend::Pi | Backend::Omp, "agent_start") => {
+                        ensure!(started && !completed, "unexpected agent start");
+                        response.clear();
+                    }
+                    (Backend::Pi | Backend::Omp, "agent_end") => {
+                        ensure!(started && !completed, "unexpected agent end");
+                        // Both protocols may close a model loop while the task is still running.
+                        if event["willRetry"] == true || event["isTerminal"] == false {
+                            response.clear();
+                            continue;
+                        }
+                        response = pi_reply(&event)?;
+                        completed = self.backend == Backend::Omp;
+                    }
+                    (Backend::Pi, "agent_settled") => {
+                        ensure!(
+                            event["aborted"] == false,
+                            "Pi turn aborted or missing completion status"
+                        );
+                        ensure!(
+                            started && !completed && !response.is_empty(),
+                            "Pi settled without a final reply"
+                        );
+                        completed = true;
+                    }
                     (Backend::Codex, "thread.started") | (Backend::Agy, "init") => {
                         ensure!(!started && !completed, "unexpected second session");
                         let id = if self.backend == Backend::Codex {
@@ -306,4 +349,28 @@ impl Run {
         }
         self.record(tx, Progress::Watching).await
     }
+}
+
+/// Pi and Oh My Pi include tool calls, intermediate answers and thinking in the run.
+fn pi_reply(event: &Value) -> Result<String> {
+    let last = event["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .context("missing final message")?;
+    ensure!(
+        last["role"] == "assistant"
+            && last["stopReason"] == "stop"
+            && last["errorMessage"].is_null(),
+        "incomplete assistant reply, check the worker session"
+    );
+    let mut reply = String::new();
+    for block in last["content"]
+        .as_array()
+        .context("missing assistant content")?
+    {
+        if block["type"] == "text" {
+            reply.push_str(block["text"].as_str().context("invalid text block")?);
+        }
+    }
+    Ok(reply)
 }

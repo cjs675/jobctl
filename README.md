@@ -1,6 +1,6 @@
 # jobctl
 
-Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in isolated Git worktrees through OpenCode, Antigravity CLI (agy), Codex CLI, Claude Code, Hermes Agent or Amp.
+Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in isolated Git worktrees through OpenCode, Antigravity CLI (agy), Codex CLI, Claude Code, Hermes Agent, Amp, Pi or Oh My Pi.
 
 ## Start the daemon
 
@@ -76,6 +76,8 @@ Omit `--spec` to send just the title. A specification is copied into the assignm
 | `claude` | [Claude Code](https://code.claude.com/docs/en/cli-reference) in print mode with `acceptEdits` | `--model` followed by a Claude alias or ID |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/_parser.py) with `chat --query-file - --format stream-json --in DIR` | `--model` followed by a model for your configured provider |
 | `amp` | [Amp](https://ampcode.com/news/streaming-json) in execute mode with a private thread and local executor | `--model` selects an **agent mode**, such as `medium`. See `amp --help` for choices. |
+| `pi` | [Pi coding agent](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/json.md) in JSON mode | `--model provider/model` or a Pi model pattern |
+| `omp` | [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md) in JSON mode | `--model provider/model` or a configured OMP role |
 
 Omit `--model` to use the CLI’s configured default. Each CLI manages its own credentials. jobctl never adds flags to skip permissions. In noninteractive sessions, commands requiring approval can fail. Inspect the worktree for uncommitted edits even after a successful reply.
 
@@ -88,9 +90,17 @@ jobctl assign lighter worker-e "Trace the login flow"
 jobctl dispatch 5 --repo ../lighter --backend hermes
 jobctl assign lighter worker-f "Check the test fixtures"
 jobctl dispatch 6 --repo ../lighter --backend amp --model medium
+jobctl assign lighter worker-g "Audit the cache tests"
+jobctl dispatch 7 --repo ../lighter --backend pi
+jobctl assign lighter worker-h "Review retry logic"
+jobctl dispatch 8 --repo ../lighter --backend omp
 ```
 
 Run `claude --help`, `hermes chat --help` or `amp --help` in the daemon’s environment before first use. Older Hermes builds may lack the required streaming or worktree flags. Amp modes can change the model, tools and prompt together. The mode is set when the thread is created. Amp stores thread history with its service even when the executor is local.
+
+For Pi and Oh My Pi, install the corresponding CLI on the daemon’s PATH and configure a provider in that CLI. Tested with Pi 1.12.0 and OMP 19.9.1. jobctl checks the reported worktree and session ID, waits for Pi’s `agent_settled` or OMP’s terminal `agent_end`, and extracts text from the final assistant message. Keep the saved session available for `answer` and `revise`.
+
+A Git worktree separates edits but does not restrict tool access. Review the worker’s permissions before dispatching. [Pi can run commands with the daemon user’s permissions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md).
 
 ### Review and recovery
 
@@ -98,7 +108,7 @@ Run `claude --help`, `hermes chat --help` or `amp --help` in the daemon’s envi
 - A final reply beginning with `BLOCKED:` sends a question. Use `jobctl answer 1 "Trace the spot balance cache"` to resume that exact session. Use `jobctl revise 1 "Add regression coverage"` after a submission. Both reuse the same worktree and backend.
 - Review the work and verify it independently. `jobctl approve 1 "Verified locally"` records acceptance. The worktree and branch remain available for integration.
 - OpenCode runs are monitored every five seconds by prompt ID in the latest 100 messages. Restarting jobctl resumes monitoring acknowledged prompts. Check the OpenCode session for pending permissions if work stalls.
-- Codex, agy, Claude Code, Hermes and Amp receive prompts on stdin. Each turn has a one-hour timeout. Only the final reply enters task history. If the daemon loses a subprocess stream, it reports a failure on restart and leaves the task blocked. Inspect the session and worktree before retrying. jobctl never automatically resends an uncertain prompt. A manual `answer` on a failed run returns control to the worker label without launching another process.
+- Codex, agy, Claude Code, Hermes, Amp, Pi and Oh My Pi receive prompts on stdin. Each turn has a one-hour timeout. Only the final reply enters task history. If the daemon loses a subprocess stream, it reports a failure on restart and leaves the task blocked. Inspect the session and worktree before retrying. jobctl never automatically resends an uncertain prompt. A manual `answer` on a failed run returns control to the worker label without launching another process.
 - **Upgrading** — let active CLI turns finish, stop the previous daemon and start the rebuilt `jobctl serve`. The database upgrade preserves backend and session IDs. Runs from the original OpenCode-only schema keep OpenCode.
 
 ## Manual handoff
@@ -146,4 +156,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all six worker CLIs. They need no external model.
+Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. They need no external model.
