@@ -77,6 +77,10 @@ impl App {
             f.render_widget(actor, line(0));
             let count = match self.tab {
                 1 => format!("{} unread", self.rows.len()),
+                2 => format!(
+                    "{}/{} active",
+                    self.capacity.active, self.capacity.max_workers
+                ),
                 _ => format!("{active} active"),
             };
             f.render_widget(
@@ -91,6 +95,20 @@ impl App {
                     .right_aligned(),
                 line(2),
             );
+            if self.tab == 2 {
+                let cap = self.capacity;
+                let color = if cap.active >= cap.max_workers && cap.queued >= cap.max_queue {
+                    theme.warning
+                } else {
+                    theme.muted
+                };
+                f.render_widget(
+                    Line::from(format!("{}/{} queued  ", cap.queued, cap.max_queue))
+                        .fg(color)
+                        .right_aligned(),
+                    line(3),
+                );
+            }
             navigation(f, nav, self, theme, false);
             band
         } else {

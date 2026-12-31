@@ -37,6 +37,15 @@ def dashboard(binary, env, stop):
             expect(fd, b"Ctrl+C again")
             os.write(fd, b"\x03")
         else:
+            # A paused dashboard must still wake up on changes from other clients.
+            subprocess.check_output([binary, "assign", "demo", "worker", "ExternalUpdate"], env=env, timeout=10)
+            expect(fd, b"ExternalUpdate")
+            os.write(fd, b"f")
+            expect(fd, b"Recent events")
+            subprocess.check_output([binary, "--as", "worker", "start", "1"], env=env, timeout=10)
+            expect(fd, b"started")
+            os.write(fd, b"f")
+            expect(fd, b"Board")
             os.write(fd, b"\x10")
             expect(fd, b"Command palette")
             os.write(fd, b"/help\r")

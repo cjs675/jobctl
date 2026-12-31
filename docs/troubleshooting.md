@@ -15,6 +15,16 @@ Check `jobctl board` and `jobctl history TASK`. Only the lead can dispatch, and 
 
 If the client disconnects during a write, inspect history before retrying. Assignments have no deduplication key.
 
+## Worker queue full
+
+Check `jobctl daemon status` and `jobctl runs`. A turn already marked `queued` will start on its own. If the daemon explicitly rejected your request, retry it after a worker submits, blocks or fails. A rejected dashboard launch creates no task. A rejected answer or revision leaves its original event available for review.
+
+To change the [worker limits](/cli#worker-limits), wait for queued and active turns to finish, then restart the daemon with the new settings. If a worker is stuck, inspect its worktree and session before taking action.
+
+## Too many waiting clients
+
+Each dashboard or live monitor holds a subscription. These connections and `inbox --wait` share 64 slots so other clients can still send work or check status. Close an unused dashboard or cancel an inbox wait, then reconnect. For a one-time snapshot use `jobctl inbox` or `jobctl live --json`.
+
 ## Run stopped progressing
 
 Check `jobctl runs TASK` for the phase, worktree and session. Verify the CLI is on the daemon's PATH, signed in and able to run with its configured permissions. Inspect pending approvals and local changes before doing more work.

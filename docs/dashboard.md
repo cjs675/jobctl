@@ -3,9 +3,11 @@ title: "Terminal dashboard"
 description: "Launch tasks, track runs and respond to workers from the keyboard."
 ---
 
-Run `jobctl` or `jobctl ui` to start the daemon and open the dashboard. Press **q** to return to your shell. Workers keep running. Press **Ctrl+C** twice within two seconds to stop the shared daemon and exit. Another key cancels the confirmation. If a worker turn is queued or running, the dashboard stays open. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes.
+Run `jobctl` or `jobctl ui` to start the daemon and open the dashboard. Press **q** to return to your shell. Workers keep running. Press **Ctrl+C** twice within two seconds to stop the shared daemon and exit. Another key cancels the confirmation. If a worker turn is queued or running, the dashboard stays open. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard displays Markdown reports alongside the task list. Narrow terminals stack the panes.
 
 ![The jobctl dashboard showing a worker report, event history and the animated Runs view](./images/dashboard.gif)
+
+With **jobctl 0.3 or later**, the dashboard and live monitor subscribe to changes over the local daemon socket. Assignments, worker progress, replies and acknowledgements trigger a refresh. The daemon groups changes over 50 ms so a burst can share one redraw. Idle views no longer query the database on a timer. Press **r** to refresh manually. Closing the daemon closes its dashboards.
 
 ## Find commands and switch projects
 
@@ -25,17 +27,17 @@ Press `z` to fill the dashboard with the selected task, inbox message or run. Us
 
 ## Read the dashboard
 
-The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The ribbon picks up the theme's error, warning or success color for failures, blocked tasks or questions, and submissions, in that order of priority. The active count reflects the loaded list, and the Inbox badge shows unread events.
+The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The ribbon picks up the theme's error, warning or success color for failures, blocked tasks or questions, and submissions, in that order of priority. Board counts running tasks in the loaded list, and the Inbox badge shows unread events. On an expanded Runs screen, the header shows active and waiting turns against the [daemon limits](/cli#worker-limits), even when you filter the list.
 
 On Board, use **←** and **→** to move through the selected task's history. The diamond at the bottom of the preview marks the event you're reading. Circles represent other events. An ellipsis indicates more history in that direction.
 
-Press **v** to pause motion. The dashboard keeps receiving updates every two seconds. Motion also pauses while you filter, choose a theme, edit or review a request, or read a confirmation. Terminals that report focus changes suspend animation when you switch away.
+Press **v** to pause motion. The dashboard keeps receiving updates while motion is paused. Motion also pauses while you filter, choose a theme, edit or review a request, or read a confirmation. Terminals that report focus changes suspend animation when you switch away.
 
 To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation uses Unicode terminal characters and runs locally without extra daemon requests.
 
 ## Fullscreen live monitor
 
-Press **f** from Board, Inbox or Runs, or run `jobctl live` directly. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. It updates once a second and never acknowledges messages or starts a model turn.
+Press **f** from Board, Inbox or Runs, or run `jobctl live` directly. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. Opening it leaves messages unread and never starts a model turn.
 
 ![Live activity in Mint, Dracula, Solarized Light and Gruvbox Dark with assignments, a worker call and submitted reports](./images/live.gif)
 
@@ -92,7 +94,7 @@ Press **n**, type a title and press **Enter** to review. By default, jobctl uses
 - Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → or `h` / `l` to cycle through the eight worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
 - Set a repository path to target another checkout. Optionally enter a model or attach a Markdown spec. Relative paths start in the directory where you opened the dashboard. Ctrl+U clears the focused field.
 - Press **d** on an existing assigned task to choose its repository, backend and model. Its original assignment and spec stay intact.
-- Review the repository root and base commit. **y** queues the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.
+- Review the repository root and base commit. **y** queues the turn. Once a slot opens, jobctl creates the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.
 - The Board selects the queued task. Press **3** for the worktree path and branch. The daemon records a new assignment and its queue entry together. A worker failure after queueing leaves the task blocked for review.
 
 ## Answer and review from the dashboard

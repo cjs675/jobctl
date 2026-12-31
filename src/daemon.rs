@@ -6,7 +6,7 @@ use std::{fs, os::unix::fs::FileTypeExt, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
-    sync::{mpsc, oneshot, watch},
+    sync::{Semaphore, mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -36,6 +36,43 @@ async fn send(stream: &mut UnixStream, data: Vec<u8>) -> Result<()> {
     stream.write_u32(u32::try_from(data.len())?).await?;
     stream.write_all(&data).await?;
     Ok(())
+}
+
+// The handshake arms the watch before the first snapshot. Subsequent bytes
+// only invalidate that snapshot, so multiple commits can share a refresh.
+pub async fn subscribe(home: &Path, actor: &str, auto_start: bool) -> Result<UnixStream> {
+    let mut stream = startup::connect(home, auto_start)
+        .await?
+        .context("daemon unavailable. Run `jobctl daemon start`.")?;
+    let request = Request {
+        actor: actor.to_owned(),
+        command: Command::Subscribe,
+    };
+    timeout(IO_TIMEOUT, send(&mut stream, serde_json::to_vec(&request)?)).await??;
+    let ready = timeout(IO_TIMEOUT, stream.read_u8())
+        .await
+        .context("dashboard subscription timed out")?
+        .context("Dashboard unavailable. After workers finish, run `jobctl daemon stop` and reopen jobctl to upgrade the daemon.")?;
+    ensure!(
+        ready == 1,
+        "too many waiting clients. Close an idle dashboard or inbox waiter and retry."
+    );
+    Ok(stream)
+}
+
+async fn notify(mut stream: UnixStream, mut updates: watch::Receiver<()>) -> Result<()> {
+    updates.borrow_and_update();
+    stream.write_u8(1).await?;
+    loop {
+        tokio::select! {
+            _ = stream.read_u8() => return Ok(()),
+            changed = updates.changed() => changed?,
+        }
+        // Bound redraws during bursts without postponing delivery indefinitely.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        updates.borrow_and_update();
+        timeout(IO_TIMEOUT, stream.write_u8(1)).await??;
+    }
 }
 
 pub async fn call(home: &Path, request: Request, auto_start: bool) -> Result<Value> {
@@ -89,7 +126,7 @@ pub async fn call(home: &Path, request: Request, auto_start: bool) -> Result<Val
     Ok(reply)
 }
 
-pub async fn serve(home: &Path) -> Result<()> {
+pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
     startup::prepare(home)?;
     let lock = fs::File::options()
         .create(true)
@@ -106,7 +143,7 @@ pub async fn serve(home: &Path) -> Result<()> {
         );
         fs::remove_file(&socket)?;
     }
-    let mut store = Store::open(&home.join("jobctl.db"))?;
+    let mut store = Store::open(&home.join("jobctl.db"), limits)?;
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
     let (tx, mut rx) = mpsc::channel::<Envelope>(64);
@@ -119,8 +156,12 @@ pub async fn serve(home: &Path) -> Result<()> {
             runtime.spawn(job.supervise(weak.clone()));
         }
     };
-    spawn_jobs(store.pending(true)?);
+    spawn_jobs(store.pending()?);
     let actor = std::thread::spawn(move || {
+        let refill = |store: &mut Store| match store.pending() {
+            Ok(jobs) => spawn_jobs(jobs),
+            Err(e) => eprintln!("could not claim jobs: {e:#}"),
+        };
         let mut stopping = false;
         while let Some(message) = rx.blocking_recv() {
             match message {
@@ -129,6 +170,7 @@ pub async fn serve(home: &Path) -> Result<()> {
                         let _ = reply.send(Err("daemon is stopping".into()));
                         continue;
                     }
+                    let before = store.db.total_changes();
                     let result = store.handle(&request).map_err(|e| format!("{e:#}"));
                     if result.is_ok()
                         && matches!(
@@ -143,26 +185,9 @@ pub async fn serve(home: &Path) -> Result<()> {
                                 | Command::Revise { .. }
                         )
                     {
-                        match store.pending(false) {
-                            Ok(jobs) => spawn_jobs(jobs),
-                            Err(e) => eprintln!("could not claim jobs: {e:#}"),
-                        }
+                        refill(&mut store);
                     }
-                    if result.is_ok()
-                        && matches!(
-                            request.command,
-                            Command::Assign(_)
-                                | Command::Start { .. }
-                                | Command::Ask { .. }
-                                | Command::Respond { .. }
-                                | Command::Answer { .. }
-                                | Command::Submit { .. }
-                                | Command::Revise { .. }
-                                | Command::Approve { .. }
-                                | Command::Dispatch { .. }
-                                | Command::Launch { .. }
-                        )
-                    {
+                    if result.is_ok() && store.db.total_changes() != before {
                         updates.send_replace(());
                     }
                     stopping = result.is_ok()
@@ -179,6 +204,9 @@ pub async fn serve(home: &Path) -> Result<()> {
                         .progress(task, &id, progress)
                         .map_err(|e| format!("{e:#}"));
                     if matches!(result, Ok(true)) {
+                        refill(&mut store);
+                    }
+                    if result.is_ok() {
                         updates.send_replace(());
                     }
                     let _ = reply.send(result.map(|_| ()));
@@ -187,6 +215,8 @@ pub async fn serve(home: &Path) -> Result<()> {
         }
     });
     eprintln!("jobctl listening on {}", socket.display());
+    // Leave capacity for the writes and status requests that unblock waiters.
+    let waiters = Arc::new(Semaphore::new(64));
     let mut clients = tokio::task::JoinSet::new();
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);
@@ -203,8 +233,9 @@ pub async fn serve(home: &Path) -> Result<()> {
                 let (stream,_)=incoming?;
                 let tx=tx.clone();
                 let watcher=watcher.clone();
+                let waiters=waiters.clone();
                 clients.spawn(async move{
-                    match handle(stream,tx,watcher).await {
+                    match handle(stream,tx,watcher,waiters).await {
                         Ok(stop) => stop,
                         Err(e) => {
                             eprintln!("connection: {e:#}");
@@ -231,6 +262,7 @@ async fn handle(
     mut stream: UnixStream,
     tx: mpsc::Sender<Envelope>,
     mut updates: watch::Receiver<()>,
+    waiters: Arc<Semaphore>,
 ) -> Result<Option<UnixStream>> {
     let data = timeout(IO_TIMEOUT, receive(&mut stream, 2 * 1024 * 1024)).await??;
     let req = Arc::new(serde_json::from_slice::<Request>(&data)?);
@@ -238,6 +270,26 @@ async fn handle(
     let wait = match req.command {
         Command::Inbox { wait } => wait.min(86400),
         _ => 0,
+    };
+    if matches!(req.command, Command::Subscribe) {
+        let Ok(_permit) = waiters.try_acquire() else {
+            stream.write_u8(0).await?;
+            return Ok(None);
+        };
+        drop(req);
+        drop(tx);
+        notify(stream, updates).await?;
+        return Ok(None);
+    }
+    let _permit = if wait > 0 {
+        let Ok(permit) = waiters.try_acquire() else {
+            let reply: Reply = Err("too many waiting clients. Retry with `jobctl inbox`.".into());
+            send(&mut stream, serde_json::to_vec(&reply)?).await?;
+            return Ok(None);
+        };
+        Some(permit)
+    } else {
+        None
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
     let reply = loop {

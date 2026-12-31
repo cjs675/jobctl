@@ -29,6 +29,8 @@ jobctl runs
 git worktree list
 ```
 
+Use `jobctl daemon status` to check [available worker slots](/cli#worker-limits). If both slots and the waiting queue are full, an unsuccessful dispatch leaves the assignment available for retry. A queued worker starts automatically when a slot opens.
+
 Each run gets a sibling directory and an `exp/jobctl-*` branch. Compare the base commits and inspect the worktree paths in Runs. The original checkout keeps its uncommitted changes.
 
 ## Wait for results

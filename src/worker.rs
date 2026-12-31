@@ -195,15 +195,20 @@ pub fn dispatch(
 }
 
 impl Store {
-    pub fn pending(&mut self, startup: bool) -> Result<Vec<Run>> {
-        let tx = self.0.transaction()?;
+    pub fn pending(&mut self) -> Result<Vec<Run>> {
+        let tx = self.db.transaction()?;
+        // The latest event orders dispatches, answers and revisions by queue
+        // entry, independently of task creation time. Only claim free slots.
         let jobs = tx
             .prepare(
                 "SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend
             FROM runs r JOIN events e ON e.id=r.input_event
-            WHERE phase='queued' OR (? AND phase IN ('preparing','watching'))",
+            WHERE phase IN ('queued','preparing','watching')
+              AND r.task_id NOT IN (SELECT task_id FROM claimed)
+            ORDER BY phase='queued', (SELECT max(id) FROM events WHERE task_id=r.task_id)
+            LIMIT max(0, ? - (SELECT count(*) FROM claimed))",
             )?
-            .query_map([startup], |r| {
+            .query_map([self.limits.max_workers], |r| {
                 Ok(Run {
                     task: r.get(0)?,
                     repo: PathBuf::from(r.get::<_, String>(1)?),
@@ -219,18 +224,21 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if !jobs.is_empty() {
-            tx.execute(
-                "UPDATE runs SET phase='preparing',updated_at=unixepoch() WHERE phase='queued'",
-                [],
-            )?;
+        for job in &jobs {
+            tx.execute("INSERT INTO claimed VALUES (?)", [job.task])?;
+            if job.phase == "queued" {
+                tx.execute(
+                    "UPDATE runs SET phase='preparing',updated_at=unixepoch() WHERE task_id=?",
+                    [job.task],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(jobs)
     }
 
     pub fn progress(&mut self, task: i64, id: &str, change: Progress) -> Result<bool> {
-        let tx = self.0.transaction()?;
+        let tx = self.db.transaction()?;
         let (worker, lead): (String, String) = tx.query_row(
             "SELECT worker,lead FROM tasks t JOIN runs r ON r.task_id=t.id
              WHERE t.id=? AND r.prompt_id=? AND t.state='running' AND phase IN ('preparing','watching')",
@@ -249,8 +257,9 @@ impl Store {
             Progress::Blocked(text) => ("blocked", Some(("question", "blocked", text))),
             Progress::Failed(reason) => ("failed", Some(("failed", "blocked", reason))),
         };
-        let notify = event.is_some();
+        let finished = event.is_some();
         if let Some((kind, state, body)) = event {
+            tx.execute("DELETE FROM claimed WHERE task_id=?", [task])?;
             tx.execute("UPDATE tasks SET state=? WHERE id=?", params![state, task])?;
             tx.execute(
                 "INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,?,?,?,?)",
@@ -262,7 +271,7 @@ impl Store {
             params![phase, task],
         )?;
         tx.commit()?;
-        Ok(notify)
+        Ok(finished)
     }
 }
 

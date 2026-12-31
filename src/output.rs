@@ -92,6 +92,12 @@ pub fn print(label: &str, reply: &Value, theme: Theme) {
         println!("Daemon {}", accent(clean(status)));
         if let Some(pid) = reply["pid"].as_u64() {
             println!("PID {pid}  ·  jobctl {}", field(reply, "version"));
+            if reply["max_workers"].is_number() {
+                println!(
+                    "Workers {}/{} active  ·  {}/{} queued",
+                    reply["active"], reply["max_workers"], reply["queued"], reply["max_queue"]
+                );
+            }
         }
     } else if let Some(body) = reply["body"].as_str() {
         println!(

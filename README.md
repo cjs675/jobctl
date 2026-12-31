@@ -21,7 +21,7 @@ On Linux, see [APT, DNF and pacman instructions](https://docs.jobctl.systems/ins
 
 The dashboard starts the daemon in the background. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission. **q** returns to your shell while workers continue. Press **Ctrl+C** twice to stop an idle daemon and exit.
 
-On the [development branch](https://github.com/cjs675/jobctl/tree/main), press **Ctrl+P** for commands, **p** for projects, or **z** to focus on a task. [Explore the dashboard](https://docs.jobctl.systems/dashboard#find-commands-and-switch-projects).
+On the [development branch](https://github.com/cjs675/jobctl/tree/main), press **Ctrl+P** for commands, **p** for projects, or **z** to focus on a task. The [dashboard](https://docs.jobctl.systems/dashboard) updates on changes. [Worker limits](https://docs.jobctl.systems/cli#worker-limits) default to four active turns and 32 waiting.
 
 Automatic dispatch uses your installed worker CLI and can spend model credits. [Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account.
 

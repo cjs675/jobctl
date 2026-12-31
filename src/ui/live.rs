@@ -114,7 +114,7 @@ impl Monitor {
         let status = if paused {
             "motion paused"
         } else {
-            "1s refresh"
+            "live updates"
         };
         if wide {
             f.render_widget(

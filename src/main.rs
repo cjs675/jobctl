@@ -128,6 +128,22 @@ struct Scope {
     worker: Option<String>,
 }
 
+#[derive(clap::Args, Clone, Copy)]
+struct Limits {
+    /// Maximum simultaneous automatic worker turns across all projects
+    #[arg(
+        long, allow_negative_numbers = true, env = "JOBCTL_MAX_WORKERS",
+        default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..=128)
+    )]
+    max_workers: u32,
+    /// Maximum waiting turns. Set to zero to reject when all slots are busy
+    #[arg(
+        long, allow_negative_numbers = true, env = "JOBCTL_MAX_QUEUE",
+        default_value_t = 32, value_parser = clap::value_parser!(u32).range(0..=10000)
+    )]
+    max_queue: u32,
+}
+
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
@@ -145,7 +161,8 @@ enum Command {
         action: DaemonAction,
     },
     /// Run the foreground daemon
-    Serve,
+    #[serde(skip)]
+    Serve(Limits),
     /// Create a task and send it to the named worker
     Assign(Assignment),
     // Dashboard-only request. Older daemons reject this instead of partially assigning.
@@ -163,6 +180,9 @@ enum Command {
         #[serde(flatten)]
         options: DispatchOptions,
     },
+    // A subscription carries change signals only. The dashboard reads its own scoped snapshot.
+    #[command(skip)]
+    Subscribe,
     // The dashboard needs project and worker filters before each tab's row limit.
     #[command(skip)]
     Workspace { scope: Scope, tab: usize },
@@ -253,8 +273,8 @@ async fn run() -> Result<()> {
         );
         return ui::run(&home, actor, false, !no_start).await;
     }
-    if matches!(command, Command::Serve) {
-        return daemon::serve(&home).await;
+    if let Command::Serve(limits) = command {
+        return daemon::serve(&home, limits).await;
     }
     ensure!(!actor.trim().is_empty(), "missing participant label");
     match &mut command {

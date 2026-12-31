@@ -17,16 +17,22 @@ impl Drop for Server {
 
 fn cli(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_jobctl"));
-    c.env("JOBCTL_HOME", home);
+    c.env("JOBCTL_HOME", home)
+        .env_remove("JOBCTL_MAX_WORKERS")
+        .env_remove("JOBCTL_MAX_QUEUE");
     c
 }
 
 fn start(home: &Path) -> Server {
+    start_with(home, &[])
+}
+
+fn start_with(home: &Path, args: &[&str]) -> Server {
     let mut cmd = cli(home);
     if home.join("opencode").exists() {
         cmd.env("PATH", format!("{}:/usr/bin:/bin", home.display()));
     }
-    let mut server = Server(cmd.arg("serve").spawn().unwrap());
+    let mut server = Server(cmd.arg("serve").args(args).spawn().unwrap());
     for _ in 0..150 {
         assert!(server.0.try_wait().unwrap().is_none(), "daemon exited");
         if home.join("jobctl.sock").exists()
@@ -927,4 +933,243 @@ fn stale_socket_recovers_with_explicit_home() {
     );
     assert!(!h.join("unused").exists());
     run(h, &["daemon", "stop"]);
+}
+
+#[test]
+fn worker_limits_are_validated_and_reported_on_auto_start() {
+    let dir = home();
+    let h = dir.path();
+    for (flag, value) in [
+        ("--max-workers", "0"),
+        ("--max-workers", "129"),
+        ("--max-queue", "-1"),
+        ("--max-queue", "10001"),
+    ] {
+        let out = cli(h).args(["serve", flag, value]).output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(flag));
+    }
+    let out = cli(h)
+        .env("JOBCTL_MAX_WORKERS", "2")
+        .env("JOBCTL_MAX_QUEUE", "0")
+        .args(["daemon", "start"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let status = run(h, &["daemon", "status"]);
+    run(h, &["daemon", "stop"]);
+    assert_eq!(status["max_workers"], 2);
+    assert_eq!(status["max_queue"], 0);
+}
+
+#[test]
+fn queue_limits_are_atomic_and_recovery_drains_in_dispatch_order() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let server = start_with(h, &["--max-workers", "1", "--max-queue", "2"]);
+    let repo = h.join("repo");
+    let dispatch_id = |id: &str| {
+        run(
+            h,
+            &[
+                "dispatch",
+                id,
+                "--repo",
+                repo.to_str().unwrap(),
+                "--model",
+                "test/tiny",
+            ],
+        )
+    };
+    let first = dispatch(h, "1", "Wait");
+    wait_phase(h, "1", "watching");
+    run(h, &["assign", "demo", "second", "Later"]);
+    run(h, &["assign", "demo", "third", "Wait"]);
+    let earlier = dispatch_id("3");
+    let later = dispatch_id("2");
+    for job in [&earlier, &later] {
+        assert!(!Path::new(job["worktree"].as_str().unwrap()).exists());
+    }
+    let status = run(h, &["daemon", "status"]);
+    assert_eq!(status["active"], 1);
+    assert_eq!(status["queued"], 2);
+    run(h, &["assign", "demo", "x", "Retry me"]);
+    assert!(failure(h, &["dispatch", "4", "--repo", "repo"]).contains("queue full"));
+    assert_eq!(run(h, &["history", "4"]).as_array().unwrap().len(), 1);
+    let req = serde_json::json!({"actor":"codex","command":{"launch":{
+        "assignment":{"project":"demo","worker":"z","title":"No room"},
+        "options":{"repo":repo,"base":later["base"],"backend":"opencode","model":"test/tiny"}
+    }}});
+    assert!(
+        dashboard_request(h, req)
+            .unwrap_err()
+            .contains("queue full")
+    );
+    assert_eq!(run(h, &["board"]).as_array().unwrap().len(), 4);
+    drop(server);
+    let server = start_with(h, &["--max-workers", "1", "--max-queue", "0"]);
+    assert_eq!(run(h, &["daemon", "status"])["queued"], 2);
+    assert_eq!(run(h, &["runs", "3"])[0]["phase"], "queued");
+    drop(server);
+    std::fs::write(first.join(".finish"), "").unwrap();
+    let server = start_with(h, &["--max-workers", "1", "--max-queue", "0"]);
+    wait_phase(h, "3", "watching");
+    assert_eq!(run(h, &["runs", "2"])[0]["phase"], "queued");
+    assert_eq!(
+        std::fs::read_to_string(first.join(".prompts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    drop(server);
+    let tree = Path::new(earlier["worktree"].as_str().unwrap());
+    std::fs::write(tree.join(".finish"), "").unwrap();
+    let _server = start_with(h, &["--max-workers", "1", "--max-queue", "0"]);
+    wait_phase(h, "2", "submitted");
+    wait_phase(h, "3", "submitted");
+    assert_eq!(run(h, &["daemon", "status"])["active"], 0);
+    dispatch_id("4");
+    wait_phase(h, "4", "submitted");
+}
+
+#[test]
+fn full_queue_rolls_back_resumes_and_releases_slots_after_failure() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start_with(h, &["--max-workers", "1", "--max-queue", "0"]);
+    dispatch(h, "1", "Ask first");
+    wait_phase(h, "1", "blocked");
+    dispatch(h, "2", "Fail");
+    wait_phase(h, "2", "failed");
+    dispatch(h, "3", "Submit");
+    wait_phase(h, "3", "submitted");
+    dispatch(h, "4", "Wait");
+    wait_phase(h, "4", "watching");
+    let inbox = run(h, &["inbox"]);
+    let req = serde_json::json!({"actor":"codex","command":{"respond":{
+        "event":inbox[0]["event_id"],"action":"answer","message":"continue"
+    }}});
+    assert!(
+        dashboard_request(h, req)
+            .unwrap_err()
+            .contains("queue full")
+    );
+    assert!(failure(h, &["revise", "3", "more"]).contains("queue full"));
+    assert_eq!(run(h, &["inbox"]), inbox);
+    assert_eq!(run(h, &["runs", "1"])[0]["phase"], "blocked");
+    assert_eq!(run(h, &["runs", "3"])[0]["phase"], "submitted");
+    // A failed CLI turn can be answered manually without consuming a slot.
+    run(h, &["answer", "2", "Continue manually"]);
+    run(h, &["--as", "worker-2", "submit", "2", "Done"]);
+}
+
+#[test]
+fn simultaneous_dispatches_cannot_oversubscribe_slots() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start_with(h, &["--max-workers", "2", "--max-queue", "3"]);
+    for id in 1..=10 {
+        run(h, &["assign", "demo", &format!("worker-{id}"), "Wait"]);
+    }
+    let children: Vec<_> = (1..=10)
+        .map(|id| {
+            cli(h)
+                .current_dir(h)
+                .args([
+                    "dispatch",
+                    &id.to_string(),
+                    "--repo",
+                    "repo",
+                    "--model",
+                    "test/tiny",
+                ])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut admitted = 0;
+    for child in children {
+        let result = child.wait_with_output().unwrap();
+        if result.status.success() {
+            admitted += 1;
+        } else {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("queue full"));
+        }
+    }
+    assert_eq!(admitted, 5);
+    let rows = run(h, &["runs"]);
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for row in rows {
+        if row["phase"] == "queued" {
+            assert!(!Path::new(row["worktree"].as_str().unwrap()).exists());
+        } else {
+            wait_phase(h, &row["task_id"].to_string(), "watching");
+        }
+    }
+    let status = run(h, &["daemon", "status"]);
+    assert_eq!(status["active"], 2);
+    assert_eq!(status["queued"], 3);
+    let workspace = dashboard_request(
+        h,
+        serde_json::json!({"actor":"codex","command":{"workspace":{"scope":{},"tab":2}}}),
+    )
+    .unwrap();
+    assert_eq!(workspace["capacity"]["active"], 2);
+    assert_eq!(workspace["capacity"]["queued"], 3);
+}
+
+#[test]
+fn dashboard_stream_wakes_on_writes_and_reserves_request_capacity() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let dir = home();
+    let h = dir.path();
+    let _server = start(h);
+    let subscribe = |expected: u8| {
+        let mut socket = UnixStream::connect(h.join("jobctl.sock")).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let request = br#"{"actor":"codex","command":"subscribe"}"#;
+        socket
+            .write_all(&(request.len() as u32).to_be_bytes())
+            .unwrap();
+        socket.write_all(request).unwrap();
+        let mut ready = [0];
+        socket.read_exact(&mut ready).unwrap();
+        assert_eq!(ready, [expected]);
+        socket
+    };
+    let mut stream = subscribe(1);
+    let mut signal = [0];
+    let task = run(h, &["assign", "demo", "a", "Trigger update"]);
+    stream.read_exact(&mut signal).unwrap();
+    assert_eq!(signal, [1]);
+    assert_eq!(
+        run(h, &["--as", "a", "inbox"])[0]["event_id"],
+        task["event_id"]
+    );
+    run(h, &["--as", "a", "ack", "1"]);
+    stream.read_exact(&mut signal).unwrap();
+    run(h, &["board"]);
+    run(h, &["--as", "a", "ack", "1"]);
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    assert!(matches!(
+        stream.read(&mut signal).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    let _others: Vec<_> = (1..64).map(|_| subscribe(1)).collect();
+    drop(subscribe(0));
+    assert!(failure(h, &["inbox", "--wait", "30"]).contains("too many waiting clients"));
+    assert_eq!(run(h, &["--as", "a", "start", "1"])["state"], "running");
+    assert_eq!(run(h, &["daemon", "stop"])["status"], "stopped");
 }

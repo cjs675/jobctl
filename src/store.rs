@@ -1,13 +1,24 @@
-use crate::{Assignment, Command, Decision, MAX_BODY, Request, Scope};
+use crate::{Assignment, Command, Decision, Limits, MAX_BODY, Request, Scope};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub struct Store(pub(crate) Connection);
+pub struct Store {
+    pub(crate) db: Connection,
+    pub(crate) limits: Limits,
+}
+
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Capacity {
+    pub active: u32,
+    pub queued: u32,
+    pub max_workers: u32,
+    pub max_queue: u32,
+}
 
 impl Store {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path, limits: Limits) -> Result<Self> {
         let db = Connection::open(path)?;
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
@@ -30,6 +41,13 @@ impl Store {
         if version < 5 {
             db.execute_batch(include_str!("../migrations/005.sql"))?;
         }
+        // Claims last only for this daemon. A restart must recover unfinished
+        // turns before launching any queued prompts, even if the cap was lowered.
+        db.execute_batch(
+            "CREATE TEMP TABLE claimed (task_id INTEGER PRIMARY KEY);
+            CREATE INDEX IF NOT EXISTS pending_runs ON runs(phase)
+            WHERE phase IN ('queued','preparing','watching');",
+        )?;
         // Acknowledgements can be shorter than one UI refresh. Keep a bounded, connection-local
         // trace outside the durable event log, FTS and inboxes. The event watermark orders calls
         // between commits even when several transitions share the same millisecond.
@@ -45,14 +63,30 @@ impl Store {
                 DELETE FROM live_calls WHERE id <= (SELECT max(id) FROM live_calls)-50;
              END;"
         )?;
-        Ok(Self(db))
+        Ok(Self { db, limits })
+    }
+
+    fn capacity(&self) -> Result<Capacity> {
+        Ok(self.db.query_row(
+            "SELECT count(*) FILTER (WHERE phase!='queued'),count(*) FILTER (WHERE phase='queued')
+             FROM runs WHERE phase IN ('queued','preparing','watching')",
+            [],
+            |row| {
+                Ok(Capacity {
+                    active: row.get(0)?,
+                    queued: row.get(1)?,
+                    max_workers: self.limits.max_workers,
+                    max_queue: self.limits.max_queue,
+                })
+            },
+        )?)
     }
 
     pub fn handle(&mut self, request: &Request) -> Result<Value> {
         use Command::*;
         let Request { actor, command } = request;
         label(actor)?;
-        let db = &self.0;
+        let db = &self.db;
         match command {
             Daemon { action: crate::DaemonAction::Stop } => {
                 let active: bool = db.query_row(
@@ -62,8 +96,14 @@ impl Store {
                 ensure!(!active, "workers are active. Check `jobctl runs` and wait for them to finish.");
                 Ok(json!({"status":"stopped"}))
             }
-            Daemon { .. } => Ok(json!({"status":"running","pid":std::process::id(),"version":env!("CARGO_PKG_VERSION")})),
-            Serve | Ui | Theme { .. } => bail!("expected a daemon request"),
+            Daemon { .. } => {
+                let mut status = json!(self.capacity()?);
+                status["status"] = json!("running");
+                status["pid"] = json!(std::process::id());
+                status["version"] = json!(env!("CARGO_PKG_VERSION"));
+                Ok(status)
+            }
+            Subscribe | Serve(_) | Ui | Theme { .. } => bail!("expected a daemon request"),
             // One turn on the store actor gives the monitor a consistent cut of all projects.
             // Project only routing metadata. Never copy report bodies, prompts or session IDs.
             Live => {
@@ -105,7 +145,7 @@ impl Store {
                     2 => runs(db, None, scope)?,
                     _ => bail!("unknown dashboard tab"),
                 };
-                Ok(json!({"groups":groups, "rows":rows, "unread":count}))
+                Ok(json!({"groups":groups, "rows":rows, "unread":count, "capacity":self.capacity()?}))
             }
             History { task } => list(
                 db,
@@ -145,8 +185,16 @@ impl Store {
                 )
             }
             _ => {
-                let tx = self.0.transaction()?;
-                let result = apply(&tx, actor, command)?;
+                let tx = self.db.transaction()?;
+                let (result, enqueued) = apply(&tx, actor, command)?;
+                if enqueued {
+                    // Admission shares the transaction with the task, events and receipts.
+                    let outstanding: u32 = tx.query_row(
+                        "SELECT count(*) FROM runs WHERE phase IN ('queued','preparing','watching')",
+                        [], |r| r.get(0))?;
+                    ensure!(outstanding <= self.limits.max_workers + self.limits.max_queue,
+                        "worker queue full. Check `jobctl daemon status` and retry when capacity frees up.");
+                }
                 tx.commit()?;
                 Ok(result)
             }
@@ -232,7 +280,7 @@ fn respond(
     event: i64,
     action: Decision,
     message: &str,
-) -> Result<Value> {
+) -> Result<(Value, bool)> {
     let (task, kind): (i64, String) = tx
         .query_row(
             "SELECT task_id, kind FROM events e WHERE e.id=? AND recipient=?
@@ -262,7 +310,7 @@ fn respond(
     Ok(result)
 }
 
-fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
+fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<(Value, bool)> {
     use Command::*;
     let (id, kind, state, recipient, body) = if let Assign(assignment) | Launch { assignment, .. } =
         c
@@ -296,7 +344,7 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
                 message,
             } => return respond(tx, actor, *event, *action, message),
             Dispatch { task, options } => {
-                return crate::worker::dispatch(tx, actor, *task, options);
+                return Ok((crate::worker::dispatch(tx, actor, *task, options)?, true));
             }
             Start { task } => (
                 *task,
@@ -385,15 +433,19 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         params![id, kind, actor, recipient, body],
     )?;
     if let Launch { options, .. } = c {
-        return crate::worker::dispatch(tx, actor, id, options);
+        return Ok((crate::worker::dispatch(tx, actor, id, options)?, true));
     }
     let event_id = tx.last_insert_rowid();
-    if matches!(c, Answer { .. } | Revise { .. }) {
-        tx.execute("UPDATE runs SET phase='queued',prompt_id='msg_'||lower(hex(randomblob(16))),
-                    input_event=?,updated_at=unixepoch() WHERE task_id=? AND phase IN ('submitted','blocked')",
-                   params![event_id,id])?;
-    }
-    Ok(json!({"task_id":id,"event_id":event_id,"state":state,"kind":kind,"recipient":recipient}))
+    let enqueued = matches!(c, Answer { .. } | Revise { .. })
+        && tx.execute(
+            "UPDATE runs SET phase='queued',prompt_id='msg_'||lower(hex(randomblob(16))),
+             input_event=?,updated_at=unixepoch() WHERE task_id=? AND phase IN ('submitted','blocked')",
+            params![event_id, id],
+        )? == 1;
+    Ok((
+        json!({"task_id":id,"event_id":event_id,"state":state,"kind":kind,"recipient":recipient}),
+        enqueued,
+    ))
 }
 
 #[cfg(test)]
@@ -402,8 +454,15 @@ mod tests {
 
     #[test]
     fn workspace_scopes_before_limits_and_keeps_cli_views_global() {
-        let mut store = Store::open(Path::new(":memory:")).unwrap();
-        store.0.execute_batch("
+        let mut store = Store::open(
+            Path::new(":memory:"),
+            Limits {
+                max_workers: 4,
+                max_queue: 32,
+            },
+        )
+        .unwrap();
+        store.db.execute_batch("
             WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<105)
             INSERT INTO tasks(id,project,lead,worker,title,state)
               SELECT n,CASE WHEN n<=2 THEN 'old' ELSE 'new' END,'lead',

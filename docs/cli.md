@@ -14,11 +14,37 @@ Use `--no-start` in scripts that should fail if the daemon is unavailable. Help,
 | Command | Purpose |
 | --- | --- |
 | `daemon start` | Start the daemon in the background or reuse the running one |
-| `daemon status` | Show whether the daemon is running, its PID and version |
+| `daemon status` | Show daemon state, PID, version and [worker capacity](#worker-limits) |
 | `daemon stop` | Stop the daemon once queued and active worker turns have finished. If any remain, the command exits with an error. |
 | `serve` | Run in the foreground for debugging or a service manager |
 | `ui` | Open the dashboard, also the default in a terminal |
 | `theme [NAME]` | List or save themes, even with the daemon stopped |
+
+## Worker limits
+
+With **jobctl 0.3 or later**, one daemon shares its worker slots across all projects and backends in the same `JOBCTL_HOME`. The defaults allow four automatic turns at once and 32 more waiting. Manual handoffs such as `assign` and `start` use no slots.
+
+To run at most two turns and keep up to eight waiting, let existing work finish, then run the following commands.
+
+```sh
+jobctl daemon stop
+JOBCTL_MAX_WORKERS=2 JOBCTL_MAX_QUEUE=8 jobctl daemon start
+jobctl daemon status
+```
+
+| Environment variable | Foreground flag | Range | Default |
+| --- | --- | --- | --- |
+| `JOBCTL_MAX_WORKERS` | `--max-workers` | 1–128 | 4 |
+| `JOBCTL_MAX_QUEUE` | `--max-queue` | 0–10,000 | 32 |
+
+The daemon reads these settings at startup. Export them in your shell profile to apply them to future automatic starts. Connecting to a running daemon leaves its settings unchanged. A foreground daemon accepts the same settings as flags, for example `jobctl serve --max-workers 2 --max-queue 0`. Zero waiting slots means a busy daemon rejects new turns immediately.
+
+- A slot covers worktree preparation and the worker turn. Submission, a question or failure frees it for the oldest waiting turn. Answers and revisions that resume a worker join the same queue in the order accepted.
+- `jobctl runs` shows the phase. A task can be marked `running` on Board while its run is still `queued`. A new worktree appears only when preparation starts.
+- A `worker queue full` error leaves assignments, history and read receipts unchanged. [Check capacity and retry](/troubleshooting#worker-queue-full). These limits do not cap total spending.
+- Accepted turns survive a restart. The daemon handles interrupted work before new launches and keeps queued turns even if the new limit is smaller. It never resends a prompt with uncertain delivery.
+
+`jobctl daemon status --json` reports `active`, `queued`, `max_workers` and `max_queue` while the daemon is running. After a restart with lower limits, these counts can temporarily exceed the new limits while previously accepted work drains.
 
 ## Task commands
 

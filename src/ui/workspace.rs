@@ -38,6 +38,7 @@ pub(super) struct Snapshot {
     pub rows: Vec<Value>,
     pub unread: usize,
     pub groups: Vec<Group>,
+    pub capacity: crate::store::Capacity,
 }
 
 #[derive(Deserialize)]

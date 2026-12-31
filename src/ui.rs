@@ -16,6 +16,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use futures_core::Stream;
 use launch::{Launcher, Outcome};
 use picker::Picker;
 use ratatui::{
@@ -28,6 +29,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use tokio::io::AsyncReadExt;
 
 const TABS: [&str; 3] = ["Board", "Inbox", "Runs"];
 
@@ -75,6 +77,7 @@ fn edit(value: &mut String, cursor: &mut usize, key: KeyEvent, limit: usize) -> 
 #[derive(Default)]
 struct App {
     workspace: Workspace,
+    capacity: crate::store::Capacity,
     palette: Option<Palette>,
     theme: Theme,
     paused: bool,
@@ -159,10 +162,6 @@ impl App {
             .position(|e| e["event_id"] == self.event["event_id"])
     }
 
-    fn refresh_interval(&self) -> Duration {
-        Duration::from_secs(if self.live.is_some() { 1 } else { 2 })
-    }
-
     async fn refresh(&mut self, client: &Client<'_>) -> Result<()> {
         if let Some(monitor) = &mut self.live {
             monitor.refresh(client).await?;
@@ -177,6 +176,7 @@ impl App {
                 .await?,
         )?;
         self.unread = data.unread;
+        self.capacity = data.capacity;
         self.workspace.update(data.groups);
         self.replace(data.rows);
         self.preview(client).await
@@ -558,9 +558,10 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
         paused: std::env::var_os("JOBCTL_NO_MOTION").is_some(),
         ..App::default()
     };
-    app.refresh(&client).await?;
+    let mut updates = daemon::subscribe(home, &client.actor, auto_start).await?;
     // An open dashboard should respect an explicit stop from another client.
     client.auto_start = false;
+    app.refresh(&client).await?;
     let mut terminal = ratatui::try_init()?;
     let result = async {
         crossterm::execute!(
@@ -568,110 +569,7 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
             event::EnableBracketedPaste,
             event::EnableFocusChange
         )?;
-        let mut previous = Instant::now();
-        let mut screen = motion::Screen::default();
-        let mut focused = true;
-        let mut shutdown: Option<ShutdownNotice> = None;
-        let mut refresh = previous + app.refresh_interval();
-        loop {
-            let now = Instant::now();
-            if focused {
-                screen.advance(now.duration_since(previous));
-            }
-            previous = now;
-            shutdown = shutdown.filter(|notice| now < notice.deadline);
-            terminal.draw(|frame| {
-                screen.render(frame, &mut app, &client.actor);
-                if let Some(notice) = &shutdown {
-                    notice.draw(frame, app.theme);
-                }
-            })?;
-            let wake = screen
-                .interval()
-                .filter(|_| focused)
-                .map_or(refresh, |interval| refresh.min(now + interval));
-            let wake = shutdown
-                .as_ref()
-                .map_or(wake, |notice| wake.min(notice.deadline));
-            if event::poll(wake.saturating_duration_since(Instant::now()))? {
-                screen.invalidate();
-                match event::read()? {
-                    Event::FocusLost => {
-                        app.pending_g = false;
-                        shutdown = None;
-                        focused = false;
-                    }
-                    Event::FocusGained => focused = true,
-                    Event::Key(key) if key.kind == KeyEventKind::Press => {
-                        let previous_notice = shutdown.take();
-                        if key.code == KeyCode::Char('c')
-                            && key.modifiers.contains(KeyModifiers::CONTROL)
-                        {
-                            app.pending_g = false;
-                            let now = Instant::now();
-                            let confirmed = previous_notice
-                                .is_some_and(|n| n.error.is_none() && now < n.deadline);
-                            shutdown = Some(if confirmed {
-                                match client
-                                    .call(Command::Daemon {
-                                        action: crate::DaemonAction::Stop,
-                                    })
-                                    .await
-                                {
-                                    Ok(_) => break,
-                                    Err(e) => ShutdownNotice {
-                                        deadline: Instant::now() + Duration::from_secs(4),
-                                        error: Some(clean(&e.to_string())),
-                                    },
-                                }
-                            } else {
-                                ShutdownNotice {
-                                    deadline: now + Duration::from_secs(2),
-                                    error: None,
-                                }
-                            });
-                            continue;
-                        }
-                        let size = terminal.size()?;
-                        if size.width < 42 || size.height < 13 {
-                            if matches!(key.code, KeyCode::Char('q') | KeyCode::Esc) {
-                                break;
-                            }
-                        } else {
-                            let was_live = app.live.is_some();
-                            if !app.input(&client, key).await? {
-                                break;
-                            }
-                            if was_live != app.live.is_some() {
-                                refresh = Instant::now() + app.refresh_interval();
-                            }
-                        }
-                    }
-                    Event::Paste(text) => {
-                        app.pending_g = false;
-                        shutdown = None;
-                        if let Some(palette) = &mut app.palette {
-                            palette.paste(&text);
-                        } else if let Some(form) = &mut app.response {
-                            form.paste(&text);
-                        } else if let Some(form) = &mut app.launcher {
-                            form.paste(&text);
-                        } else if app.editing {
-                            app.filter.extend(text.chars().filter(|c| !c.is_control()));
-                            app.refresh(&client).await?;
-                        }
-                    }
-                    _ => (),
-                }
-            }
-            if Instant::now() >= refresh {
-                screen.invalidate();
-                app.notice = None;
-                app.refresh(&client).await?;
-                refresh = Instant::now() + app.refresh_interval();
-            }
-        }
-        Ok(())
+        event_loop(&mut terminal, &mut app, &client, &mut updates).await
     }
     .await;
     let _ = crossterm::execute!(
@@ -681,6 +579,136 @@ pub async fn run(home: &Path, actor: String, fullscreen: bool, auto_start: bool)
     );
     ratatui::restore();
     result
+}
+
+async fn event_loop(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    client: &Client<'_>,
+    updates: &mut tokio::net::UnixStream,
+) -> Result<()> {
+    let mut previous = Instant::now();
+    let mut screen = motion::Screen::default();
+    let mut focused = true;
+    let mut shutdown: Option<ShutdownNotice> = None;
+    let mut events = event::EventStream::new();
+    let mut signals = [0u8; 128];
+    let mut notice_until = None;
+    loop {
+        let now = Instant::now();
+        if focused {
+            screen.advance(now.duration_since(previous));
+        }
+        previous = now;
+        shutdown = shutdown.filter(|notice| now < notice.deadline);
+        terminal.draw(|frame| {
+            screen.render(frame, app, &client.actor);
+            if let Some(notice) = &shutdown {
+                notice.draw(frame, app.theme);
+            }
+        })?;
+        let wake = screen
+            .interval()
+            .filter(|_| focused)
+            .map(|d| now + d)
+            .into_iter()
+            .chain(shutdown.as_ref().map(|n| n.deadline))
+            .chain(notice_until)
+            .min();
+        // Wait for terminal input and daemon writes concurrently. With no
+        // animation or transient notice, there is no timer to wake an idle UI.
+        let next_key = std::future::poll_fn(|cx| std::pin::Pin::new(&mut events).poll_next(cx));
+        let input = tokio::select! {
+            n = updates.read(&mut signals) => {
+                if n? == 0 { break; }
+                screen.invalidate();
+                app.refresh(client).await?;
+                continue;
+            }
+            _ = async {
+                match wake {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if notice_until.is_some_and(|t| Instant::now() >= t) {
+                    notice_until = None;
+                    app.notice = None;
+                    screen.invalidate();
+                }
+                continue;
+            }
+            event = next_key => event.context("terminal input closed")??,
+        };
+        screen.invalidate();
+        match input {
+            Event::FocusLost => {
+                app.pending_g = false;
+                shutdown = None;
+                focused = false;
+            }
+            Event::FocusGained => focused = true,
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                let previous_notice = shutdown.take();
+                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.pending_g = false;
+                    let now = Instant::now();
+                    let confirmed =
+                        previous_notice.is_some_and(|n| n.error.is_none() && now < n.deadline);
+                    shutdown = Some(if confirmed {
+                        match client
+                            .call(Command::Daemon {
+                                action: crate::DaemonAction::Stop,
+                            })
+                            .await
+                        {
+                            Ok(_) => break,
+                            Err(e) => ShutdownNotice {
+                                deadline: Instant::now() + Duration::from_secs(4),
+                                error: Some(clean(&e.to_string())),
+                            },
+                        }
+                    } else {
+                        ShutdownNotice {
+                            deadline: now + Duration::from_secs(2),
+                            error: None,
+                        }
+                    });
+                    continue;
+                }
+                let size = terminal.size()?;
+                if size.width < 42 || size.height < 13 {
+                    if matches!(key.code, KeyCode::Char('q') | KeyCode::Esc) {
+                        break;
+                    }
+                } else {
+                    if !app.input(client, key).await? {
+                        break;
+                    }
+                    notice_until = app
+                        .notice
+                        .as_ref()
+                        .map(|_| Instant::now() + Duration::from_secs(2));
+                }
+            }
+            Event::Paste(text) => {
+                app.pending_g = false;
+                shutdown = None;
+                if let Some(palette) = &mut app.palette {
+                    palette.paste(&text);
+                } else if let Some(form) = &mut app.response {
+                    form.paste(&text);
+                } else if let Some(form) = &mut app.launcher {
+                    form.paste(&text);
+                } else if app.editing {
+                    app.filter.extend(text.chars().filter(|c| !c.is_control()));
+                    app.refresh(client).await?;
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(())
 }
 
 fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
