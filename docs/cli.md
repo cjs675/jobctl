@@ -35,6 +35,7 @@ Quote text containing spaces. Messages including attachments have a 256 KiB limi
 | Command | Returns or changes |
 | --- | --- |
 | `board [PROJECT]` | Latest 100 tasks, also the default when stdout is redirected |
+| `live` | Fullscreen activity for all projects. Use `live --json` or redirect stdout for one snapshot of open tasks and recent events. |
 | `runs [TASK]` | Up to 100 tracked runs, including branch, path and session |
 | `history TASK` | Event IDs and previews for one task |
 | `inbox [--wait SECONDS]` | Up to 50 unread events, oldest first. Wait up to 86,400 seconds. An empty timeout returns `[]`. |

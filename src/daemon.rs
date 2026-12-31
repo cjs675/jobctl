@@ -70,6 +70,7 @@ pub async fn call(home: &Path, request: Request) -> Result<Value> {
         Command::Dispatch { .. } | Command::Launch { .. } => {
             "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
         }
+        Command::Live => "Live view unavailable. Restart the daemon with the updated jobctl serve.",
         Command::Respond { .. } => "Response lost. Check history and restart outdated daemons.",
         _ => "daemon connection lost",
     })?;

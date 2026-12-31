@@ -342,6 +342,24 @@ fn parallel_dispatch_routes_questions_and_failures() {
     assert!(prompts.contains("blue") && prompts.contains("Add tests"));
     let history = run(h, &["history", "1"]);
     assert_eq!(history[6]["preview"], "Completed fixture");
+    let live = run(h, &["live", "--json"]);
+    let calls: Vec<_> = live["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "call" && e["task_id"] == 1)
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(
+        calls
+            .iter()
+            .all(|c| c["backend"] == "opencode" && c["event_id"].is_null())
+    );
+    assert_eq!(live["events"][0]["kind"], "submitted");
+    assert_eq!(live["events"][1]["kind"], "call");
+    assert_eq!(live["events"][2]["kind"], "revision");
+    assert_eq!(live["tasks"][0]["phase"], "failed");
+    assert!(!live.to_string().contains("Completed fixture"));
     assert_eq!(
         run(h, &["recall", "demo", "private"]),
         serde_json::json!([])
@@ -804,4 +822,28 @@ fn dashboard_decisions_resume_only_the_reviewed_event() {
             .count(),
         3
     );
+}
+
+#[test]
+fn live_is_read_only_and_omits_message_bodies() {
+    let dir = home();
+    let h = dir.path();
+    let _server = start(h);
+    let call = |args: &[&str]| run(h, args);
+    assert_eq!(call(&["live"]), serde_json::json!({"tasks":[],"events":[]}));
+    call(&["assign", "one", "worker", "plan"]);
+    call(&["--as", "worker", "start", "1"]);
+    call(&["--as", "worker", "submit", "1", "private report"]);
+    call(&["--as", "another", "assign", "two", "helper", "audit"]);
+    let before = call(&["inbox"]);
+    let snapshot = call(&["live"]);
+    assert_eq!(snapshot["tasks"][0]["lead"], "another");
+    assert_eq!(snapshot["tasks"][1]["state"], "submitted");
+    assert_eq!(snapshot["events"][1]["kind"], "submitted");
+    assert!(!snapshot.to_string().contains("private report"));
+    assert_eq!(call(&["inbox"]), before);
+    call(&["approve", "1", "verified"]);
+    let snapshot = call(&["live"]);
+    assert_eq!(snapshot["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["events"][0]["kind"], "approved");
 }

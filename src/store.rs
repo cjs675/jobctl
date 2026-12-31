@@ -30,6 +30,21 @@ impl Store {
         if version < 5 {
             db.execute_batch(include_str!("../migrations/005.sql"))?;
         }
+        // Acknowledgements can be shorter than one UI refresh. Keep a bounded, connection-local
+        // trace outside the durable event log, FTS and inboxes. The event watermark orders calls
+        // between commits even when several transitions share the same millisecond.
+        db.execute_batch(
+            "CREATE TEMP TABLE live_calls (
+                id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, after_event INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             );
+             CREATE TEMP TRIGGER live_turn AFTER UPDATE OF phase ON main.runs
+             WHEN new.phase='watching' AND old.phase!='watching'
+             BEGIN
+                INSERT INTO live_calls(task_id,after_event) VALUES(new.task_id,(SELECT max(id) FROM events));
+                DELETE FROM live_calls WHERE id <= (SELECT max(id) FROM live_calls)-50;
+             END;"
+        )?;
         Ok(Self(db))
     }
 
@@ -40,6 +55,30 @@ impl Store {
         let db = &self.0;
         match command {
             Serve | Ui | Theme { .. } => bail!("expected a daemon request"),
+            // One turn on the store actor gives the monitor a consistent cut of all projects.
+            // Project only routing metadata. Never copy report bodies, prompts or session IDs.
+            Live => {
+                let tasks = list(db,
+                    "SELECT t.id AS task_id,t.project,t.title,t.lead,t.worker,t.state,
+                            coalesce(r.phase,'') AS phase,coalesce(r.backend,'') AS backend
+                     FROM tasks t LEFT JOIN runs r ON r.task_id=t.id
+                     WHERE t.state!='approved' ORDER BY t.id DESC LIMIT 100", [])?;
+                let events = list(db,
+                    "WITH recent AS (
+                        SELECT id,task_id,kind,sender,recipient,created_at FROM events ORDER BY id DESC LIMIT 50
+                     ), activity AS (
+                        SELECT id AS seq,id AS event_id,NULL AS call_id,task_id,kind,sender,recipient,
+                               created_at,'' AS backend FROM recent
+                        UNION ALL
+                        SELECT c.after_event,NULL,c.id,c.task_id,'call',t.lead,t.worker,c.created_at,r.backend
+                        FROM live_calls c JOIN runs r USING(task_id) JOIN tasks t ON t.id=c.task_id
+                     )
+                     SELECT a.event_id,a.call_id,a.task_id,a.kind,a.sender,a.recipient,a.created_at,
+                            a.backend,t.title,t.project
+                     FROM activity a JOIN tasks t ON t.id=a.task_id
+                     ORDER BY a.seq DESC,a.call_id DESC LIMIT 50", [])?;
+                Ok(json!({"tasks":tasks,"events":events}))
+            }
             Runs { task } => list(
                 db, "SELECT task_id,backend,repo,base,branch,worktree,model,session,phase,updated_at FROM runs
                      WHERE ?1 IS NULL OR task_id=?1 ORDER BY task_id DESC LIMIT 100", params![task],
@@ -115,7 +154,7 @@ fn label(s: &str) -> Result<()> {
 }
 
 fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
-    // List projections contain only IDs and text. Use SQL column aliases as wire keys.
+    // List projections contain nullable IDs and text. Use SQL column aliases as wire keys.
     let mut stmt = db.prepare(sql)?;
     let rows = stmt.query_map(args, row_json)?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
@@ -125,6 +164,7 @@ fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut obj = serde_json::Map::new();
     for (i, name) in r.as_ref().column_names().enumerate() {
         let value = match r.get_ref(i)? {
+            rusqlite::types::ValueRef::Null => Value::Null,
             rusqlite::types::ValueRef::Integer(id) => json!(id),
             _ => json!(r.get::<_, String>(i)?),
         };

@@ -7,7 +7,7 @@ use std::time::Duration;
 /// Input, resize and daemon refresh all discard this snapshot before the next frame.
 #[derive(Default)]
 pub(super) struct Screen {
-    snapshot: Option<(Buffer, Ribbon)>,
+    snapshot: Option<(Buffer, Animation)>,
     phase: f32,
 }
 
@@ -17,13 +17,17 @@ impl Screen {
     }
 
     pub(super) fn interval(&self) -> Option<Duration> {
-        let (_, ribbon) = self.snapshot.as_ref()?;
-        Some(Duration::from_millis(if ribbon.active { 66 } else { 100 }))
+        let (_, animation) = self.snapshot.as_ref()?;
+        Some(Duration::from_millis(if animation.active() {
+            66
+        } else {
+            100
+        }))
     }
 
     pub(super) fn advance(&mut self, elapsed: Duration) {
-        if let Some((_, ribbon)) = &self.snapshot {
-            let speed = if ribbon.active { 1.1 } else { 0.52 };
+        if let Some((_, animation)) = &self.snapshot {
+            let speed = if animation.active() { 1.1 } else { 0.52 };
             self.phase =
                 (self.phase + elapsed.as_secs_f32() * speed) % (std::f32::consts::TAU * 10.0);
         }
@@ -37,10 +41,31 @@ impl Screen {
         } else {
             self.snapshot = app
                 .draw(frame, actor, self.phase)
-                .map(|ribbon| (frame.buffer_mut().clone(), ribbon));
+                .map(|animation| (frame.buffer_mut().clone(), animation));
         }
-        if let Some((_, ribbon)) = &self.snapshot {
-            ribbon.paint(frame.buffer_mut(), self.phase);
+        if let Some((_, animation)) = &self.snapshot {
+            animation.paint(frame.buffer_mut(), self.phase);
+        }
+    }
+}
+
+pub(super) enum Animation {
+    Ribbon(Ribbon),
+    Graph(super::live::Graph),
+}
+
+impl Animation {
+    fn active(&self) -> bool {
+        match self {
+            Self::Ribbon(r) => r.active,
+            Self::Graph(g) => g.active(),
+        }
+    }
+
+    fn paint(&self, buf: &mut Buffer, phase: f32) {
+        match self {
+            Self::Ribbon(r) => r.paint(buf, phase),
+            Self::Graph(g) => g.paint(buf, phase),
         }
     }
 }
@@ -49,10 +74,11 @@ pub(super) struct Ribbon {
     pub area: Rect,
     pub theme: Theme,
     pub active: bool,
+    pub signal: Option<Color>,
     pub workers: Vec<Position>,
 }
 
-fn blend(a: Color, b: Color, k: f32) -> Color {
+pub(super) fn blend(a: Color, b: Color, k: f32) -> Color {
     if let (Color::Rgb(r, g, b), Color::Rgb(x, y, z)) = (a, b) {
         let mix = |lo: u8, hi: u8| (lo as f32 + (hi as f32 - lo as f32) * k) as u8;
         Color::Rgb(mix(r, x), mix(g, y), mix(b, z))
@@ -64,7 +90,7 @@ fn blend(a: Color, b: Color, k: f32) -> Color {
 }
 
 // The left and right halves of a Unicode Braille cell have nonconsecutive dot numbers.
-const DOTS: [[u8; 4]; 2] = [[1, 2, 4, 64], [8, 16, 32, 128]];
+pub(super) const DOTS: [[u8; 4]; 2] = [[1, 2, 4, 64], [8, 16, 32, 128]];
 
 #[derive(Clone, Copy, Default)]
 struct Sample {
@@ -80,7 +106,7 @@ impl Ribbon {
             buf[*pos].set_char(SPINNER[(t * 8.0) as usize % SPINNER.len()]);
         }
         let height = area.height as usize;
-        let strands = height.clamp(3, 10);
+        let strands = (height + usize::from(self.active)).clamp(3, 11);
         let mut column = vec![Sample::default(); height];
         let mid = (height * 4 - 1) as f32 * 0.5;
         for x in 0..area.width {
@@ -110,6 +136,10 @@ impl Ribbon {
                 ((1.0 + (u * 6.0 - t).cos()) * 5.0).round() / 10.0,
             );
             let pulse = (u * 9.0 - t * 2.4).cos().max(0.0).powi(8);
+            let hue = self.signal.map_or(hue, |accent| {
+                let front = (u * 6.0 + t * 2.0).cos().max(0.0).powi(3);
+                blend(hue, accent, 0.25 + 0.75 * front)
+            });
             for (y, sample) in column.iter().enumerate() {
                 if sample.dots == 0 {
                     continue;

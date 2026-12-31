@@ -107,7 +107,22 @@ impl App {
                 Rect::new(top.x + 44, top.y, top.width - 68, 1)
             }
         };
+        let has = |state| {
+            self.rows
+                .iter()
+                .any(|r| r[["state", "kind", "phase"][self.tab]] == state)
+        };
+        let signal = if has("failed") {
+            Some(theme.error)
+        } else if has("blocked") || has("question") {
+            Some(theme.warning)
+        } else if has("submitted") {
+            Some(theme.ok)
+        } else {
+            None
+        };
         Ribbon {
+            signal,
             area: band,
             theme,
             active: active > 0,
@@ -165,6 +180,7 @@ impl App {
         } else if self.tab == 1 && !self.rows.is_empty() {
             add("a", "ack");
         }
+        add("f", "live");
         if !self.rows.is_empty() {
             add("/", "find");
         }

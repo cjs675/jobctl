@@ -1,5 +1,6 @@
 mod chrome;
 mod launch;
+mod live;
 mod motion;
 mod picker;
 mod respond;
@@ -70,6 +71,7 @@ fn edit(value: &mut String, cursor: &mut usize, key: KeyEvent, limit: usize) -> 
 struct App {
     theme: Theme,
     paused: bool,
+    live: Option<live::Monitor>,
     picker: Option<Picker>,
     launcher: Option<Launcher>,
     response: Option<Response>,
@@ -141,7 +143,15 @@ impl App {
             .position(|e| e["event_id"] == self.event["event_id"])
     }
 
+    fn refresh_interval(&self) -> Duration {
+        Duration::from_secs(if self.live.is_some() { 1 } else { 2 })
+    }
+
     async fn refresh(&mut self, client: &Client<'_>) -> Result<()> {
+        if let Some(monitor) = &mut self.live {
+            monitor.refresh(client).await?;
+            return Ok(());
+        }
         let inbox = client.list(Command::Inbox { wait: 0 }).await?;
         self.unread = inbox.len();
         let rows = match self.tab {
@@ -190,6 +200,19 @@ impl App {
             return Ok(false);
         }
         self.notice = None;
+        if let Some(live) = &mut self.live {
+            match key.code {
+                Char('q') => return Ok(false),
+                Char('v') => self.paused = !self.paused,
+                Char('f') | Esc => {
+                    self.live = None;
+                    self.refresh(client).await?;
+                }
+                Char('r') => live.refresh(client).await?,
+                _ => live.navigate(key.code),
+            }
+            return Ok(true);
+        }
         if let Some(form) = &mut self.response {
             match form.input(client, key).await {
                 respond::Outcome::Editing => (),
@@ -261,6 +284,14 @@ impl App {
                     .and_then(|row| Launcher::existing(row, &client.actor))
                 {
                     Ok(form) => self.launcher = Some(form),
+                    Err(err) => self.notice = Some(err.to_string()),
+                }
+                return Ok(true);
+            }
+            Char('f') => {
+                let mut live = live::Monitor::default();
+                match live.refresh(client).await {
+                    Ok(()) => self.live = Some(live),
                     Err(err) => self.notice = Some(err.to_string()),
                 }
                 return Ok(true);
@@ -358,10 +389,11 @@ impl Client<'_> {
     }
 }
 
-pub async fn run(home: &Path, actor: String) -> Result<()> {
+pub async fn run(home: &Path, actor: String, fullscreen: bool) -> Result<()> {
     let client = Client { home, actor };
     let mut app = App {
         theme: Theme::load(home),
+        live: fullscreen.then(live::Monitor::default),
         paused: std::env::var_os("JOBCTL_NO_MOTION").is_some(),
         ..App::default()
     };
@@ -376,7 +408,7 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
         let mut previous = Instant::now();
         let mut screen = motion::Screen::default();
         let mut focused = true;
-        let mut refresh = previous + Duration::from_secs(2);
+        let mut refresh = previous + app.refresh_interval();
         loop {
             let now = Instant::now();
             if focused {
@@ -402,8 +434,14 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
                             {
                                 break;
                             }
-                        } else if !app.input(&client, key).await? {
-                            break;
+                        } else {
+                            let was_live = app.live.is_some();
+                            if !app.input(&client, key).await? {
+                                break;
+                            }
+                            if was_live != app.live.is_some() {
+                                refresh = Instant::now() + app.refresh_interval();
+                            }
                         }
                     }
                     Event::Paste(text) => {
@@ -423,7 +461,7 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
                 screen.invalidate();
                 app.notice = None;
                 app.refresh(&client).await?;
-                refresh = Instant::now() + Duration::from_secs(2);
+                refresh = Instant::now() + app.refresh_interval();
             }
         }
         Ok(())
@@ -495,7 +533,7 @@ impl App {
         }
     }
 
-    fn draw(&mut self, f: &mut Frame, actor: &str, phase: f32) -> Option<motion::Ribbon> {
+    fn draw(&mut self, f: &mut Frame, actor: &str, phase: f32) -> Option<motion::Animation> {
         let theme = self
             .picker
             .as_ref()
@@ -509,6 +547,14 @@ impl App {
                 area,
             );
             return None;
+        }
+        if let Some(live) = &mut self.live {
+            let graph = live.draw(f, theme, self.paused);
+            if self.paused {
+                graph.paint(f.buffer_mut(), phase);
+                return None;
+            }
+            return Some(motion::Animation::Graph(graph));
         }
         let wide = area.width >= 94;
         let expanded = self.expanded(area);
@@ -562,7 +608,7 @@ impl App {
         if let Some(form) = &mut self.response {
             form.draw(f, theme);
         }
-        animate.then_some(ribbon)
+        animate.then_some(motion::Animation::Ribbon(ribbon))
     }
 
     fn panes(

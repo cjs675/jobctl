@@ -117,6 +117,8 @@ enum Command {
     /// Open the live task board (default in a terminal)
     #[serde(skip)]
     Ui,
+    /// Monitor all projects fullscreen, or print a single activity snapshot with --json
+    Live,
     /// List themes or save a preference, e.g. jobctl theme tokyo-night
     #[serde(skip)]
     Theme { name: Option<String> },
@@ -215,12 +217,15 @@ async fn run() -> Result<()> {
     if let Command::Theme { name } = &command {
         return theme::command(&home, name.as_deref(), json || !io::stdout().is_terminal());
     }
+    if matches!(command, Command::Live) && interactive && !json {
+        return ui::run(&home, actor, true).await;
+    }
     if matches!(command, Command::Ui) {
         ensure!(
             interactive && !json,
             "ui requires an interactive terminal. Use `jobctl board --json` instead."
         );
-        return ui::run(&home, actor).await;
+        return ui::run(&home, actor, false).await;
     }
     if matches!(command, Command::Serve) {
         return daemon::serve(&home).await;

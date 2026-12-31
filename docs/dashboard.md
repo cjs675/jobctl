@@ -9,13 +9,36 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 
 ## Read the dashboard
 
-The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The active count reflects the loaded list, and the Inbox badge shows unread events.
+The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The ribbon picks up the theme's error, warning or success color for failures, blocked tasks or questions, and submissions, in that order of priority. The active count reflects the loaded list, and the Inbox badge shows unread events.
 
 On Board, use **←** and **→** to move through the selected task's history. The diamond at the bottom of the preview marks the event you're reading. Circles represent other events. An ellipsis indicates more history in that direction.
 
 Press **v** to pause motion. The dashboard keeps receiving updates every two seconds. Motion also pauses while you filter, choose a theme, edit or review a request, or read a confirmation. Terminals that report focus changes suspend animation when you switch away.
 
 To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation uses Unicode terminal characters and runs locally without extra daemon requests.
+
+## Fullscreen live monitor
+
+Press **f** from Board, Inbox or Runs, or start `jobctl live` in a separate terminal with the daemon running. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. It updates once a second and never acknowledges messages or starts a model turn.
+
+![Live view with a rotating hub, open tasks and recent events](./images/live.gif)
+
+Each line connects the hub to one open task. The label shows the lead, worker and project. During automatic dispatch you can also see the backend and run phase. Moving strands indicate running work. Blocked tasks pulse in the warning color and failures use the error color. A pulse shows the newest delivery for each visible task since the last refresh. Approval removes the task from the map and stays in the feed.
+
+The map covers the 100 newest open tasks. Counts reflect those tasks. The feed lists the latest 50 events across projects in reverse order, with UTC timestamps. A `call` marks a worker turn entering the watching phase. It can appear between dispatch and submission even when the turn finishes within one refresh. Individual tools and provider requests inside a worker are outside this view.
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ or `k` / `j` | Scroll tasks |
+| PgUp / PgDn | Page through the event feed |
+| Home | Return both lists to the newest entries |
+| `v` / `r` | Toggle motion or refresh now |
+| `f` or Esc | Return to the previous dashboard view |
+| `q` | Quit the client |
+
+Use `jobctl live --json` for one snapshot with `tasks` and `events`. Task titles and participant labels are visible. Message bodies, reports, session IDs and prompts stay out of the snapshot. Ordinary events have an `event_id` for `jobctl read`. Worker acknowledgements have a `call_id` instead. The daemon keeps the last 50 calls until it exits, separate from inboxes and searchable history.
+
+If an older daemon is running, let active turns finish and restart it with the updated `jobctl serve` binary.
 
 ## Keyboard shortcuts
 
@@ -30,6 +53,7 @@ To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation u
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
 | PgUp / PgDn, Home | Scroll the preview or return to its start |
 | `t` | Open the theme picker |
+| `f` | Open the fullscreen live monitor |
 | `v` | Pause or resume motion across tabs for this session |
 | `a` | Acknowledge the selected inbox event. Previewing it leaves it unread. |
 | `r`, `q` | Refresh or quit |
