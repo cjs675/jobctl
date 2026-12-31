@@ -10,6 +10,8 @@ jobctl assign demo worker-a "Review the test fixtures"
 jobctl dispatch 1 --repo . --backend amp --model medium
 ```
 
+The v0.4 development build adds [saved profiles and a searchable model picker](/model-picker). Use `jobctl doctor` to see which executables are visible.
+
 Use the returned task ID. Replace `amp` with any backend below and adapt or drop the model override. OpenCode is the default.
 
 | Backend | Interface | Model selection |

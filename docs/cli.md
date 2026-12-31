@@ -5,6 +5,8 @@ description: "Look up commands by participant and distinguish task IDs from even
 
 Run `jobctl COMMAND --help` for argument details. Use `--home DIR` to override `JOBCTL_HOME`, `--as LABEL` to choose a participant (default `codex`) and `--json` for structured output. Piped output already uses JSON. Errors go to stderr with a nonzero exit code.
 
+The [worker lifecycle](/lifecycle), [profiles and picker](/model-picker) and [Git review commands](/review#review-from-jobctl) below require the v0.4 development build on main.
+
 ## Local commands
 
 Run `jobctl` to open the dashboard. The first command that needs the daemon starts it in the background. Commands sharing a `JOBCTL_HOME` reuse that daemon. Press **q** to close the dashboard while workers continue. Press **Ctrl+C** twice within two seconds in the dashboard to stop the shared daemon and exit when idle.
@@ -13,6 +15,7 @@ Use `--no-start` in scripts that should fail if the daemon is unavailable. Help,
 
 | Command | Purpose |
 | --- | --- |
+| `doctor [--repo DIR]` | Check Git, daemon status and worker paths without starting workers or the daemon (v0.4) |
 | `daemon start` | Start the daemon in the background or reuse the running one |
 | `daemon status` | Show daemon state, PID, version and [worker capacity](#worker-limits) |
 | `daemon stop` | Stop the daemon once queued and active worker turns have finished. If any remain, the command exits with an error. |
@@ -36,6 +39,8 @@ jobctl daemon status
 | --- | --- | --- | --- |
 | `JOBCTL_MAX_WORKERS` | `--max-workers` | 1–128 | 4 |
 | `JOBCTL_MAX_QUEUE` | `--max-queue` | 0–10,000 | 32 |
+
+With v0.4, use `JOBCTL_BACKEND_LIMITS=codex=2,opencode=1` or `serve --backend-limit codex=2,opencode=1` to limit specific workers to 1–128 active turns each. Global limits still apply. A saturated backend lets the next eligible worker go first. Set `JOBCTL_TIMEOUT` (1–604800 seconds, default 3600) or `--timeout` for execution including preparation, excluding queue time. `JOBCTL_STALL_AFTER` or `--stall-after` (positive seconds, default 300) flags quiet turns for inspection.
 
 The daemon reads these settings at startup. Export them in your shell profile to apply them to future automatic starts. Connecting to a running daemon leaves its settings unchanged. A foreground daemon accepts the same settings as flags, for example `jobctl serve --max-workers 2 --max-queue 0`. Zero waiting slots means a busy daemon rejects new turns immediately.
 
@@ -62,6 +67,26 @@ The participant who assigns the task is its lead. Use a distinct worker label pe
 | Lead | `approve TASK DECISION` |
 
 Quote text containing spaces. Messages including attachments have a 256 KiB limit. OpenCode prompts must also fit a 120,000-byte JSON argument. `--harness` is an alias for `--backend`.
+
+## Worker lifecycle commands
+
+| Command (v0.4) | Purpose |
+| --- | --- |
+| `profile set NAME --backend NAME [--model ID]` | Save a reusable choice in this jobctl home |
+| `profile list` or `profile remove NAME` | Show or remove saved choices |
+| `dispatch TASK --profile NAME` or `dispatch TASK --pick` | Use a profile or open the interactive picker. Both accept `--repo DIR`. |
+| `inspect TASK` | Show routing, worktree and the last 100 attempts |
+| `logs TASK [--follow]` | Read or follow phase changes |
+| `cancel TASK` | Request a stop and keep files |
+| `retry TASK --confirm` | Start a new attempt after a cancellation or failure |
+| `stats [--project NAME] [--by backend\|model\|project]` | Aggregate timing, outcomes and available usage |
+| `diff TASK` | Preview tracked changes and list untracked paths |
+| `verify TASK -- COMMAND ...` | Execute a check directly in a trusted worker checkout |
+| `integrate TASK --into BRANCH --commit SHA` | Fast-forward to a reviewed commit after approval |
+| `cleanup [TASK] --dry-run [--older-than DAYS]` | Preview eligibility for worktree removal |
+| `cleanup TASK --confirm [--older-than DAYS]` | Remove one clean, approved, integrated worktree |
+
+For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requests) with `assign` or noninteractive `dispatch`.
 
 ## Monitoring and search
 

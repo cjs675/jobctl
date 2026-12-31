@@ -1,0 +1,64 @@
+---
+title: "Manage worker turns"
+description: "Find a quiet worker, stop a turn, recover safely and measure the work."
+---
+
+<Note>
+  These features require the v0.4 development build on main. Before upgrading an existing home, finish active work, stop the old daemon and back up the entire directory. The first start migrates SQLite to schema 7. Older binaries cannot open that database. Use a separate private `JOBCTL_HOME` to try the build alongside v0.3.
+</Note>
+
+## Find out what happened
+
+```sh
+jobctl doctor --repo .
+jobctl inspect 42
+jobctl logs 42 --follow
+```
+
+Replace 42 with your task ID. `doctor` checks Git, the client, daemon and executable paths without starting the daemon or sending a prompt. While the daemon is running, `--json` also shows the database version, capacity, timeout and backend limits. When stopped, executable discovery uses your shell's PATH. A discovered CLI may still need login or configuration.
+
+`inspect` shows the current route, worktree, session and newest 100 attempts in chronological order. A task can have multiple attempts. Each dispatch, automatic answer, revision or retry starts a new one. A queued attempt has no start time yet.
+
+In **Runs**, press **Enter** for a snapshot and **r** to refresh. A quiet turn has had no observed activity for the configured interval. CLI events and changes to the OpenCode message list are activity signals. A long tool call can look quiet. This signal alone never stops the worker.
+
+`logs` shows up to 1,000 phase transitions from the start of the task. Add `--follow` to drain history and wait for updates, including future attempts. With `--json` or a pipe each line is a JSON object. **Ctrl+C** stops the follower. Logs omit prompts, reports and tool output. Read the final event with `history` and `read` for failure details.
+
+## Cancel or recover
+
+```sh
+jobctl cancel 42
+jobctl inspect 42
+jobctl history 42
+```
+
+Only the lead can cancel or retry. A queued turn is cancelled immediately. Active turns first report `cancelling`. jobctl asks the local process group to terminate, waits up to one second for its leader, then forces termination if the leader is still running. For an OpenCode prompt it requests a session interrupt. External jobs, detached processes and remote inference may continue. Check the session and worktree before repeating work.
+
+Cancellation blocks the task and keeps its worktree if one was created. A timeout has phase `failed` and attempt outcome `timeout`. After cancellation or failure, choose one path.
+
+- **Retry automatically.** Run `jobctl retry 42 --confirm` to replay the same input using the saved backend, model, branch and session when available. This creates a new attempt and can duplicate changes or charges. On Runs, open the snapshot and press **R** then **y** to retry, or **x** then **y** to cancel a running turn. A changed attempt invalidates the confirmation.
+- **Continue manually.** Run `jobctl answer 42 "Finish manually in the existing worktree"` and have the worker submit a report. This path starts no process. An answer to an ordinary worker question still resumes its session automatically.
+
+A restart resumes monitoring acknowledged OpenCode turns. A lost CLI stream or uncertain delivery requires manual inspection. jobctl never automatically replays those prompts.
+
+## Prevent duplicate requests
+
+```sh
+jobctl assign demo reviewer "Review the cache" --request-id cache-17
+jobctl dispatch 42 --repo . --profile fast --request-id cache-17-run
+```
+
+Use separate IDs for assignment and dispatch. Retrying the identical request as the same participant returns the original receipt, even after a restart. The resolved repository, commit, backend and model are part of dispatch identity. Changed input with the same key is rejected. Use `inspect` for current state. Keys and their resolved requests and receipts persist in the local database, including any attached specification.
+
+## Compare attempts
+
+```sh
+jobctl stats
+jobctl stats --project demo --by model --json
+jobctl stats --by project
+```
+
+Stats aggregate automatic attempts by backend, project or backend and requested model. Empty model names mean CLI defaults. A submission counts a worker response, even if the lead later asks for revisions. Timeouts are included in failures. Queue and execution averages use measured intervals in milliseconds. Timestamps ending in `_ms` on attempts and log entries are Unix milliseconds.
+
+Token and USD totals include only fields supplied by supported worker result events. Check `metered_attempts` and `priced_attempts` before comparing totals. Missing measurements remain null. Older databases contribute their last run snapshot without invented timing or cost. No telemetry service or separate database is required.
+
+After a submission, [review the changes and clean up the worktree](/review).

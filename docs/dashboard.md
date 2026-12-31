@@ -25,6 +25,14 @@ The sidebar shows open task counts by project. Worker symbols show blocked `?`, 
 
 Press `z` to fill the dashboard with the selected task, inbox message or run. Use `j` / `k` to change rows and `h` / `l` to browse task history. Press `z` or Esc to return. jobctl saves the sidebar and focus preferences in `$JOBCTL_HOME/layout.json`. The selected project and worker only apply to the current session.
 
+## Manage a worker from the dashboard
+
+These controls require the v0.4 development build on main.
+
+- Press **m** or choose `/model` on an assignment you lead to open the [model picker](/model-picker). Inside a launch form, use **Ctrl+P**.
+- In **Runs**, press **Enter** or choose `/inspect` for a [turn snapshot](/lifecycle). Press **r** to refresh it, **x** to request cancellation or **R** to retry a failed or cancelled attempt. Confirm with **y**. Esc backs out.
+- Press **D** or choose `/diff` on a dispatched task for a [Git preview](/review#review-from-jobctl). Press **j** or **k** to scroll and Esc to close.
+
 ## Read the dashboard
 
 The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The ribbon picks up the theme's error, warning or success color for failures, blocked tasks or questions, and submissions, in that order of priority. Board counts running tasks in the loaded list, and the Inbox badge shows unread events. On an expanded Runs screen, the header shows active and waiting turns against the [daemon limits](/cli#worker-limits), even when you filter the list.

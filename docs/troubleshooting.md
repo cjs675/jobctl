@@ -13,7 +13,7 @@ After an upgrade or a change to your worker PATH, let active turns finish. Run `
 
 Check `jobctl board` and `jobctl history TASK`. Only the lead can dispatch, and only from `assigned`. For a repository error, verify the path relative to the client and run `git -C PATH rev-parse --verify HEAD`. An empty repository needs its first commit.
 
-If the client disconnects during a write, inspect history before retrying. Assignments have no deduplication key.
+If the client disconnects during a write, inspect history before retrying. With the v0.4 development build, use a separate [request ID](/lifecycle#prevent-duplicate-requests) for each assignment and dispatch.
 
 ## Worker queue full
 
@@ -23,9 +23,11 @@ To change the [worker limits](/cli#worker-limits), wait for queued and active tu
 
 ## Too many waiting clients
 
-Each dashboard or live monitor holds a subscription. These connections and `inbox --wait` share 64 slots so other clients can still send work or check status. Close an unused dashboard or cancel an inbox wait, then reconnect. For a one-time snapshot use `jobctl inbox` or `jobctl live --json`.
+Each dashboard, live monitor or v0.4 log follower holds a subscription. These connections and `inbox --wait` share 64 slots so other clients can still send work or check status. Close an unused dashboard or cancel an inbox wait, then reconnect. For a one-time snapshot use `jobctl inbox` or `jobctl live --json`.
 
 ## Run stopped progressing
+
+On the v0.4 development build, run `jobctl doctor` and `jobctl inspect TASK` first. Check [worker limits](/cli#worker-limits) if your backend is queued while other slots are free. All backends have a configurable timeout. See [cancel or recover](/lifecycle#cancel-or-recover) before retrying.
 
 Check `jobctl runs TASK` for the phase, worktree and session. Verify the CLI is on the daemon's PATH, signed in and able to run with its configured permissions. Inspect pending approvals and local changes before doing more work.
 

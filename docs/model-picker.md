@@ -1,48 +1,31 @@
-# Model picker proposal
+---
+title: "Profiles and model picker"
+description: "Reuse a backend and model or select a worker before dispatch."
+---
 
-Status — design only. The current interface is `jobctl dispatch --backend … --model …`.
+The v0.4 development build on main uses installed worker CLIs. Each CLI manages its account, credentials, model access and billing. Browsing the picker sends no prompts. Read the [upgrade notes](/lifecycle) before using the new build with existing tasks.
 
-## First release
+## Save a profile
 
-Press `m` on an assigned task in the Board. Keep `/` for the existing filter. Offer the same picker from an interactive `jobctl dispatch 42 --repo ../lighter --pick`. Scripts continue to use explicit flags.
-
-```text
-  #42   Investigate wallet cache invalidation
-  Search models, providers and workers…
-
-  Favorites                              Worker
-    sonnet                  alias         Claude Code
-    medium                  mode          Amp
-
-  Configured defaults
-    Use CLI default                       Codex
-    Use CLI default                       OpenCode
-
-  Unavailable
-    Hermes                                Check hermes chat --help
-
-  Tab group by worker / provider     f favorite
-  Enter review     e enter ID        Esc cancel
+```sh
+jobctl profile set fast --backend codex
+jobctl profile set review --backend claude --model sonnet
+jobctl profile list
+jobctl dispatch 42 --repo . --profile fast
 ```
 
-1. Show favorites and recent choices first. Group the rest by worker or provider. Show the worker beside every choice, even when two workers expose the same model. Group unknown providers under “CLI configured”.
-2. Ask the daemon which executables it can run. Offer the CLI default and manual entry for each usable worker. Add discovery where the CLI has a reliable listing command. Cache results, bound refresh time and keep the picker usable offline. Never probe availability by sending a prompt.
-3. Label the entry by what the worker accepts. OpenCode takes a provider/model pair. Pi also accepts model patterns, and Oh My Pi accepts configured roles. Claude Code accepts aliases. Amp takes a mode, which can change tools and instructions too. Show which choices come from manual entry. Leave uncertain account availability and cost marked unknown.
-4. Enter opens a review showing the task, repository, base commit, worker and selected override. Require an explicit dispatch action before creating a worktree or starting a billable turn. Esc leaves the task untouched.
-5. Remember favorites and recent choices locally by worker, provider when known, and model or mode. Save a project default only on request. Keep answers and revisions on the original session. Changing a preference affects future dispatches only.
+Omit `--model` to use the worker's configured default. The accepted override depends on the [worker](/workers). For example, Amp takes an agent mode and OpenCode takes `provider/model`. Use `profile set` again to replace a choice, or `jobctl profile remove fast` to forget it. Profiles are shared in the current `JOBCTL_HOME`. Answers, revisions and retries keep the run's saved settings.
 
-## Provider connections
+## Choose interactively
 
-For the first release, use credentials already managed by each CLI. Where setup is missing, show the relevant sign-in command. A worker that supports only one configured provider should only advertise that connection.
+Press **m** on an assigned task you lead, choose `/model` in the command palette, or run the command below in a terminal.
 
-Once jobctl can execute provider requests, add **Connect provider**. Offer OpenAI, Anthropic, Gemini, OpenRouter and a custom compatible endpoint. Collect a display name, endpoint when needed and a masked API key. Store the secret in the OS credential store and keep only a reference in jobctl. Never include keys in command arguments, SQLite history, logs or exported settings. Allow replacing and removing connections.
+```sh
+jobctl dispatch 42 --repo . --pick
+```
 
-Show how a model is accessed before dispatch. The same model through two accounts may have different billing. Never switch accounts, providers or modes automatically after an error.
+1. Type to filter saved profiles, recent overrides and CLI defaults. Press **Tab** to sort by provider where known. A missing executable is disabled. Use `jobctl doctor` to check the daemon's PATH.
+2. Select with the arrow keys and press **Enter** to edit. Type an override in the model field or leave it empty for the worker default. Press **Ctrl+P** in any launch form to reopen the picker.
+3. Press **Enter** to review the repository, base commit, worker and model. Only **y** starts the launch. Esc backs out.
 
-## Acceptance checks
-
-- A missing executable or slow model list leaves other workers selectable.
-- A favorite can be distinguished from an identically named model on another account.
-- Selecting, previewing and cancelling cause no inference and leave Git and task state unchanged.
-- Dispatch uses the reviewed repository and commit. A changed HEAD requires a fresh review.
-- An existing session resumes on its saved worker after defaults change.
+The picker uses local choices. It cannot tell whether a provider will accept a model ID or what a turn will cost. Keep API keys in your worker's own configuration. For scripts, choose either `--profile` or explicit `--backend` and `--model` flags.
