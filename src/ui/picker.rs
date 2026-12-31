@@ -120,8 +120,8 @@ impl Picker {
                 Line::from(spans)
             });
             let list = List::new(items)
-                .highlight_symbol("› ")
-                .highlight_style(theme.selected().bold());
+                .highlight_symbol("› ".fg(theme.accent))
+                .highlight_style(Style::new().bg(theme.selection).bold());
             f.render_stateful_widget(
                 list,
                 rows,

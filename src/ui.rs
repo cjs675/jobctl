@@ -348,7 +348,7 @@ impl App {
             };
             let name = Span::raw(format!(" {} {tab}{badge} ", i + 1));
             header.push(if i == self.tab {
-                name.style(theme.selected().fg(theme.accent).bold())
+                name.style(theme.active_tab())
             } else {
                 name.fg(theme.muted)
             });
@@ -392,9 +392,20 @@ impl App {
             };
             f.render_widget(Paragraph::new(msg).fg(theme.muted).block(border), left);
         } else {
-            let list = List::new(self.rows.iter().map(|row| item(row, self.tab, theme)))
+            // Reverse video turns each status foreground into a different background.
+            // For a native palette, accent only the title and the selection marker.
+            let selected = self.list.selected();
+            let items = self.rows.iter().enumerate().map(|(index, row)| {
+                let entry = item(row, self.tab, theme);
+                if theme.selection == Color::Reset && selected == Some(index) {
+                    entry.fg(theme.accent)
+                } else {
+                    entry
+                }
+            });
+            let list = List::new(items)
                 .block(border)
-                .highlight_style(theme.selected())
+                .highlight_style(Style::new().bg(theme.selection))
                 .highlight_symbol("▌ ");
             f.render_stateful_widget(list, left, &mut self.list);
         }
@@ -508,6 +519,71 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+
+    fn terminal_theme() -> Theme {
+        *crate::theme::THEMES
+            .iter()
+            .find(|t| t.name == "Terminal")
+            .unwrap()
+    }
+
+    #[test]
+    fn terminal_selection_keeps_status_colors_and_follows_focus() {
+        let theme = terminal_theme();
+        let row = |status: &str| {
+            json!({
+                "task_id":1, "event_id":1, "title":"Audit", "branch":"Audit",
+                "state":status, "kind":status, "phase":status
+            })
+        };
+        for tab in 0..TABS.len() {
+            let mut app = App {
+                theme,
+                tab,
+                ..App::default()
+            };
+            app.replace(vec![row("assigned"), row("submitted")]);
+            for width in [80, 132] {
+                let mut term = Terminal::new(TestBackend::new(width, 24)).unwrap();
+                for selected in [0, 1] {
+                    app.select(selected);
+                    term.draw(|f| app.draw(f, "lead")).unwrap();
+                    let buf = term.backend().buffer();
+                    for (index, color) in [theme.info, theme.ok].into_iter().enumerate() {
+                        let y = 3 + index as u16 * 3;
+                        let focused = index == selected;
+                        let title_color = if focused { theme.accent } else { theme.fg };
+                        assert_eq!(buf[(2, y)].symbol(), if focused { "▌" } else { " " });
+                        assert_eq!(buf[(2, y)].fg, title_color);
+                        assert_eq!(buf[(8, y)].fg, title_color);
+                        assert_eq!(buf[(4, y + 1)].fg, color);
+                        assert_eq!(buf[(6, y + 1)].fg, color);
+                        // Title, status, metadata and blank separator share the terminal background.
+                        for pos in [(8, y), (4, y + 1), (6, y + 1), (18, y + 1), (8, y + 2)] {
+                            assert!(!buf[pos].modifier.contains(Modifier::REVERSED));
+                            assert_eq!(buf[pos].bg, Color::Reset);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_picker_keeps_swatches_visible() {
+        let theme = terminal_theme();
+        let mut app = App {
+            theme,
+            picker: Some(Picker::new(theme)),
+            ..App::default()
+        };
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        term.draw(|f| app.draw(f, "lead")).unwrap();
+        let cells = term.backend().buffer().content();
+        let mut swatches = cells.iter().filter(|c| c.symbol() == "█").peekable();
+        assert!(swatches.peek().is_some());
+        assert!(swatches.all(|c| !c.modifier.contains(Modifier::REVERSED)));
     }
 
     #[test]

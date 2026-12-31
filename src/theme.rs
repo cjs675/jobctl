@@ -105,11 +105,11 @@ impl Theme {
         }
     }
 
-    pub fn selected(self) -> Style {
+    pub fn active_tab(self) -> Style {
         if self.selection == Color::Reset {
-            Style::new().reversed()
+            self.badge()
         } else {
-            Style::new().bg(self.selection)
+            Style::new().bg(self.selection).fg(self.accent).bold()
         }
     }
 
