@@ -1,0 +1,26 @@
+---
+import Editor from '../components/Editor.astro';
+import Icon from '../components/Icon.astro';
+import Ribbon from '../components/Ribbon.astro';
+import Install from '../components/Install.astro';
+import Board from '../components/Board.astro';
+import { docs } from '../project';
+---
+<Editor>
+  <Ribbon />
+  <h1>Many agents. One terminal.<span class="cursor" aria-hidden="true"></span></h1>
+  <p class="lead">Run coding agents in parallel. Give each its own Git worktree, follow live progress, and review submissions from one local dashboard.</p>
+  <div class="actions">
+    <a class="primary" href="/quickstart/">Get started <Icon name="arrow" /></a>
+    <Install command="brew install cjs675/tap/jobctl" />
+  </div>
+  <Board />
+  <h2>Why jobctl?</h2>
+  <ul>
+    <li><a href="/workers/">Choose your agents.</a> Use any of eight worker CLIs or hand a task to an existing session.</li>
+    <li><a href={docs + '/worktrees'}>Keep changes separate.</a> One worker can trace a bug while another writes a regression test in its own checkout.</li>
+    <li><a href={docs + '/dashboard'}>Stay in control.</a> Close the dashboard and the local daemon keeps working. Return to answer questions and review results.</li>
+    <li><a href={docs + '/cli'}>Recall decisions.</a> Search messages and submissions in your local SQLite history, even after a restart.</li>
+  </ul>
+  <div class="actions"><a href="/roadmap/">View releases and roadmap →</a><a href={docs}>Read the docs ↗</a></div>
+</Editor>

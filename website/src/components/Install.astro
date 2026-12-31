@@ -1,0 +1,43 @@
+---
+import Icon from './Icon.astro';
+interface Props { command: string }
+---
+<div class="command">
+  <code>{Astro.props.command}</code>
+  <button hidden aria-label="Copy command" title="Copy command"><Icon name="copy" /></button>
+  <span role="status"></span>
+</div>
+<script>
+  document.querySelectorAll<HTMLElement>('.command').forEach(row => {
+    const button = row.querySelector('button')!;
+    const code = row.querySelector('code')!;
+    const status = row.querySelector('[role="status"]')!;
+    let timeout: number;
+    button.hidden = false;
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent!);
+        status.textContent = 'Copied!';
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        status.textContent = 'Selected for manual copy';
+      }
+      clearTimeout(timeout);
+      timeout = window.setTimeout(() => status.textContent = '', 2400);
+    };
+  });
+</script>
+<style>
+  .command { display: flex; align-items: center; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; width: fit-content; max-width: 100%; font-size: 14px; padding-left: 15px; min-height: 44px; }
+  code { overflow-wrap: anywhere; padding-block: 8px; color: var(--bright); }
+  code::before { content: "$ "; color: var(--accent); }
+  button { padding: 12px 14px; font-size: 17px; margin-left: 12px; }
+  [role="status"]:not(:empty) { position: absolute; bottom: 105%; right: 0; background: var(--accent); color: var(--base); padding: 4px 8px; border-radius: 4px; }
+  @media (max-width: 620px) {
+    .command { font-size: clamp(11px,3.25vw,14px); padding-left: 12px; width: 100%; justify-content: space-between; }
+    button { padding: 10px; margin-left: 0; }
+  }
+</style>

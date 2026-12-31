@@ -1,0 +1,23 @@
+---
+import Editor from '../components/Editor.astro';
+import { docs, github, release } from '../project';
+---
+<Editor>
+  <h1>Releases and roadmap</h1>
+  <h2>Available now · {release}</h2>
+  <ul>
+    <li><a href="/workers/">Eight worker backends</a> and manual handoffs to existing sessions.</li>
+    <li><a href={docs + '/worktrees'}>Parallel Git worktrees</a> with limits on active and queued turns.</li>
+    <li><a href={docs + '/dashboard'}>Live dashboard</a> with project switching and a keyboard command palette.</li>
+    <li><a href={docs + '/cli'}>Local SQLite search</a> across answers, reports and decisions.</li>
+    <li><a href={docs + '/install#run-with-docker'}>Docker images</a> for Linux AMD64 and ARM64.</li>
+  </ul>
+  <a href={github + '/releases/tag/' + release}>View release on GitHub ↗</a>
+  <h2>In the works · v0.4</h2>
+  <ul>
+    <li><a href={docs + '/model-picker'}>Pick a model</a> from saved worker profiles before dispatch.</li>
+    <li><a href={docs + '/lifecycle'}>Inspect, cancel and retry turns</a> and compare timing and reported costs.</li>
+    <li><a href={docs + '/review'}>Review diffs and run tests</a> before integrating the exact commit you approved.</li>
+  </ul>
+  <p>The development build changes the database schema. Back up your data before trying it. <a href={docs + '/lifecycle'}>Read the upgrade notes ↗</a></p>
+</Editor>

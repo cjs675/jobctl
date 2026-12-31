@@ -1,0 +1,18 @@
+---
+import Editor from '../components/Editor.astro';
+import Handoff from '../components/Handoff.astro';
+import Install from '../components/Install.astro';
+import { docs, release } from '../project';
+---
+<Editor>
+  <h1>Quickstart</h1>
+  <p>Install jobctl on macOS or Linux, then run <code>jobctl</code> to open the dashboard.</p>
+  <h2>Homebrew</h2>
+  <Install command="brew install cjs675/tap/jobctl" />
+  <p><a href={docs + '/install'}>Linux packages, release archives and source builds ↗</a></p>
+  <h2>Docker</h2>
+  <Install command={'docker run --rm --init -it ghcr.io/cjs675/jobctl:' + release.slice(1)} />
+  <p>Try a temporary dashboard on Linux AMD64 or ARM64. Exiting removes its history. <a href={docs + '/install#run-with-docker'}>Keep tasks in a Docker volume ↗</a></p>
+  <Handoff />
+  <p>For automatic dispatch, <a href="/workers/">configure a worker CLI</a> first. Dispatch can spend model credits.</p>
+</Editor>

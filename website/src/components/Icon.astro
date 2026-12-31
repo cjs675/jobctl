@@ -1,0 +1,29 @@
+---
+import arrow from '@phosphor-icons/core/bold/arrow-right-bold.svg?raw';
+import external from '@phosphor-icons/core/regular/arrow-up-right.svg?raw';
+import github from '@phosphor-icons/core/fill/github-logo-fill.svg?raw';
+import copy from '@phosphor-icons/core/regular/copy.svg?raw';
+import branch from '@phosphor-icons/core/regular/git-branch.svg?raw';
+import tag from '@phosphor-icons/core/regular/tag.svg?raw';
+import pause from '@phosphor-icons/core/fill/pause-fill.svg?raw';
+import play from '@phosphor-icons/core/fill/play-fill.svg?raw';
+import folder from '@phosphor-icons/core/regular/folder-open.svg?raw';
+import file from '@phosphor-icons/core/regular/file-text.svg?raw';
+import caret from '@phosphor-icons/core/regular/caret-down.svg?raw';
+import files from '@phosphor-icons/core/regular/files.svg?raw';
+import search from '@phosphor-icons/core/regular/magnifying-glass.svg?raw';
+import terminal from '@phosphor-icons/core/regular/terminal.svg?raw';
+import config from '@phosphor-icons/core/regular/brackets-curly.svg?raw';
+import book from '@phosphor-icons/core/regular/book-open.svg?raw';
+import info from '@phosphor-icons/core/regular/info.svg?raw';
+import flag from '@phosphor-icons/core/regular/flag.svg?raw';
+import menu from '@phosphor-icons/core/regular/list.svg?raw';
+import palette from '@phosphor-icons/core/regular/palette.svg?raw';
+import packageIcon from '@phosphor-icons/core/regular/package.svg?raw';
+import close from '@phosphor-icons/core/regular/x.svg?raw';
+
+const icons = { arrow, external, github, copy, branch, tag, pause, play, folder,
+  file, caret, files, search, terminal, config, book, info, flag, menu, palette, packageIcon, close };
+interface Props { name: keyof typeof icons }
+---
+<span class:list={['icon', Astro.props.name]} aria-hidden="true" set:html={icons[Astro.props.name]} />

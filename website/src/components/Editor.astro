@@ -1,0 +1,102 @@
+---
+import Icon from './Icon.astro';
+import { files, guides, links, github, docs, release } from '../project';
+import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
+import '../styles.css';
+const current = files.find(f => f.href === Astro.url.pathname.replace(/\/?$/, "/"))!;
+const title = 'jobctl | ' + current.title;
+const description = 'Run coding agents in parallel, give each its own Git worktree, and review submissions from one local terminal dashboard.';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={'https://jobctl.systems' + current.href} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={'https://jobctl.systems' + current.href} />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://jobctl.systems/dashboard.webp" />
+    <meta property="og:image:alt" content="The jobctl terminal dashboard with four tasks" />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <link rel="preload" href={mono} as="font" type="font/woff2" crossorigin />
+    <script is:inline>
+      try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'Mint'; } catch {}
+    </script>
+    <noscript><style is:inline>
+      [data-explorer], [data-search], [data-theme-button] { display: none !important; }
+      @media (max-width: 940px) { aside { display: none; } }
+    </style></noscript>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      <button class="mobile" data-explorer aria-label="Toggle explorer" aria-controls="tree"><Icon name="menu" /></button>
+      <a href="/" class="title"><Icon name="terminal" />jobctl.systems <span>/ {current.name}</span></a>
+      <div class="resources">
+        <a href={docs} aria-label="Docs"><Icon name="book" /><span>Docs</span><Icon name="external" /></a>
+        <a href={github} aria-label="GitHub"><Icon name="github" /><span>GitHub</span><Icon name="external" /></a>
+        <button data-search aria-label="Open command palette ⌘ K" title="Open command palette"><Icon name="search" /><kbd>⌘ K</kbd></button>
+      </div>
+    </header>
+    <div class="workspace">
+      <nav class="rail" aria-label="Tools">
+        <button data-explorer aria-controls="tree" aria-label="Toggle explorer" title="Explorer"><Icon name="files" /></button>
+        <button data-search title="Search (Ctrl or ⌘ K)" aria-label="Search"><Icon name="search" /></button>
+        <a href="/quickstart/" aria-label="Quickstart" title="Quickstart"><Icon name="terminal" /></a>
+        <a href={github} aria-label="Source code" title="Source code"><Icon name="github" /></a>
+        <button class="last" data-theme-button aria-label="Switch color theme" title="Switch color theme"><Icon name="palette" /></button>
+      </nav>
+      <button class="shade" data-explorer aria-label="Close explorer" tabindex="-1"></button>
+      <aside id="tree" aria-label="Explorer">
+        <div class="explorer">Explorer</div>
+        <details open>
+          <summary class="root"><Icon name="caret" /> JOBCTL</summary>
+          {files.map(f => <a href={f.href} aria-current={f === current ? 'page' : undefined}><Icon name={f.icon} />{f.name}</a>)}
+          <details open>
+            <summary><Icon name="caret" /><Icon name="folder" /> docs</summary>
+            {guides.map(f => <a href={f.href}><Icon name="file" />{f.name}<Icon name="external" /></a>)}
+          </details>
+          <details open>
+            <summary><Icon name="caret" /><Icon name="folder" /> links</summary>
+            {links.map(f => <a href={f.href}><Icon name={f.icon} />{f.name}<Icon name="external" /></a>)}
+          </details>
+        </details>
+      </aside>
+      <div class="editor">
+        <nav class="tabs" aria-label="Open files">
+          {files.map(f => <a href={f.href} aria-current={f === current ? 'page' : undefined}><Icon name={f.icon} />{f.name}</a>)}
+        </nav>
+        <main id="main" tabindex="-1">
+          <div class="paper">
+            <div class="numbers" aria-hidden="true">{Array.from({length: 150}, (_, n) => n + 1).join('\n')}</div>
+            <article><slot /></article>
+          </div>
+        </main>
+      </div>
+    </div>
+    <footer>
+      <a href={github + '/tree/main'} class="branch-name"><Icon name="branch" /> main</a>
+      <a href={github + '/releases/tag/' + release} class="version"><i></i>{release}</a>
+      <span class="space"></span>
+      <button data-theme-button title="Switch color theme"><Icon name="palette" /><span id="theme">Mint</span></button>
+      <span class="encoding">UTF-8</span>
+      <span class="format">{current.format}</span>
+      <button data-search><kbd>⌘ K</kbd> Commands</button>
+    </footer>
+    <dialog id="palette" aria-label="Command palette">
+      <div class="query"><Icon name="search" /><input type="search" aria-label="Find a page" placeholder="Find a file or jump to docs…" autofocus autocomplete="off" /><button data-close>Esc</button></div>
+      <div class="results">
+        {[...files, ...guides, ...links].map(f => (
+          <a href={f.href}><Icon name={'icon' in f ? f.icon : 'file'} />{f.name}<small>{f.href.startsWith(docs) ? 'docs' : f.href.startsWith('https:') ? 'GitHub' : 'jobctl'}</small></a>
+        ))}
+        <p hidden>No matching files</p>
+      </div>
+    </dialog>
+    <script src="../editor.ts"></script>
+  </body>
+</html>

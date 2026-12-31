@@ -1,0 +1,49 @@
+---
+import codex from '@lobehub/icons-static-svg/icons/codex.svg?raw';
+import claude from '@lobehub/icons-static-svg/icons/claude.svg?raw';
+import opencode from '@lobehub/icons-static-svg/icons/opencode.svg?raw';
+import amp from '@lobehub/icons-static-svg/icons/amp.svg?raw';
+import antigravity from '@lobehub/icons-static-svg/icons/antigravity.svg?raw';
+import pi from '@lobehub/icons-static-svg/icons/pi.svg?raw';
+import hermes from '@lobehub/icons-static-svg/icons/hermesagent.svg?raw';
+import Editor from '../components/Editor.astro';
+import Icon from '../components/Icon.astro';
+import { docs } from '../project';
+const workers = [
+  ['OpenCode', opencode, 'opencode', 'provider/model'],
+  ['Codex', codex, 'codex', 'Codex model ID'],
+  ['Claude Code', claude, 'claude', 'Claude alias or model ID'],
+  ['Amp', amp, 'amp', 'Agent mode'],
+  ['Antigravity', antigravity, 'agy', 'Name from agy models'],
+  ['Hermes Agent', hermes, 'hermes', 'Configured provider model'],
+  ['Pi', pi, 'pi', 'provider/model or pattern'],
+  ['Oh My Pi', '', 'omp', 'provider/model or role'],
+];
+---
+<Editor>
+  <h1>Worker backends</h1>
+  <p>Install your chosen CLI and sign in before opening jobctl. OpenCode is the default. Each worker uses its own credentials.</p>
+  <h2>Dispatch a task</h2>
+  <pre><code>jobctl assign demo worker-a "Review the test fixtures"
+jobctl dispatch 1 --repo . --backend codex</code></pre>
+  <p>Replace <code>1</code> with your task ID and <code>codex</code> with a backend below. Dispatch can spend model credits.</p>
+  <h2>Supported agents</h2>
+  <div class="agents">
+    {workers.map(([name, svg, backend, model]) => (
+      <div>
+        <strong>{svg ? <span class="icon" aria-hidden="true" set:html={svg} /> : <Icon name="terminal" />}{name}</strong>
+        <code>--backend {backend}</code>
+        <small>--model {model}</small>
+      </div>
+    ))}
+  </div>
+  <p><a href={docs + '/workers'}>Compare worker CLI options ↗</a></p>
+</Editor>
+<style>
+  .agents { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .agents div { border: 1px solid var(--line); padding: 16px; border-radius: 5px; background: var(--panel); }
+  strong { display: flex; gap: 10px; align-items: center; color: var(--bright); }
+  strong :global(.icon) { font-size: 22px; }
+  code, small { display: block; margin-top: 8px; }
+  @media (max-width: 640px) { .agents { grid-template-columns: 1fr; } }
+</style>
