@@ -9,7 +9,7 @@
   },
   "navigation": {
     "groups": [
-      { "group": "Get started", "pages": ["index", "quickstart"] },
+      { "group": "Get started", "pages": ["index", "install", "quickstart"] },
       { "group": "Manage work", "pages": ["dashboard", "worktrees", "review"] },
       { "group": "Reference", "pages": ["workers", "cli", "troubleshooting", "development"] }
     ]

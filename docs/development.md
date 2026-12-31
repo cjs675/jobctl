@@ -7,7 +7,7 @@ description: "Build jobctl, run its offline tests and preview the documentation.
 
 Clone [cjs675/jobctl](https://github.com/cjs675/jobctl) and run the checks below from the repository root with stable Rust, Git and Python 3 on macOS or Linux. SQLite and FTS5 are bundled.
 
-[Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) checks code changes on pushes and pull requests to `main`. GitHub-hosted runners build, lint and test on Linux x64, Linux ARM64 and macOS ARM64. The Linux x64 job also checks formatting. You can rerun the workflow manually from Actions.
+[Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) checks code changes on pushes and pull requests to `main`. GitHub-hosted runners build, lint and test on Linux and macOS on both x86_64 and ARM64. The Linux x64 job also checks formatting. You can rerun the workflow manually from Actions.
 
 ```sh
 cargo fmt --check
@@ -18,9 +18,17 @@ cargo test --locked
 
 Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. They need no external model.
 
+## Prepare a release
+
+1. Check that the version in `Cargo.toml` and `Cargo.lock` is ready and the corresponding `vX.Y.Z` tag is unused.
+2. Run [Release](https://github.com/cjs675/jobctl/actions/workflows/release.yml) on `main`. Each runner repeats the Rust checks, builds a release archive and tests a manual handoff and search using the extracted binary.
+3. Once all four runners pass, the final job creates a draft at the tested commit with four archives and `SHA256SUMS`. Review the notes, commit and [downloads](/install) before publishing the draft on GitHub.
+
+To test packaging locally, run `cargo +stable build --release --locked` followed by `python3 .github/scripts/package.py`. The archive lands in `target/dist/`.
+
 ## Documentation checks
 
-The [Docs workflow](https://github.com/cjs675/jobctl/actions/workflows/docs.yml) validates the Mintlify build and internal links when the docs or their workflow change. Both workflows support manual runs. To check or preview locally with Node.js 24, run these commands from the repository root.
+The [Docs workflow](https://github.com/cjs675/jobctl/actions/workflows/docs.yml) validates the Mintlify build and internal links when the docs or their workflow change. You can also run it manually. To check or preview locally with Node.js 24, run these commands from the repository root.
 
 ```sh
 cd docs

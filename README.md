@@ -10,14 +10,13 @@ Coordinate coding agents from one terminal. Give each worker a Git worktree, fol
 
 ## Get started
 
-From a checkout on macOS or Linux with Git and stable Rust, start the daemon.
+[Install jobctl](https://docs.jobctl.systems/install) from [GitHub Releases](https://github.com/cjs675/jobctl/releases) or run `cargo install --locked --path .` from a checkout with stable Rust.
 
 ```sh
-cargo build --release --locked
-./target/release/jobctl serve
+jobctl serve
 ```
 
-In a second terminal in the same checkout, run `./target/release/jobctl ui`. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission.
+In a second terminal, run `jobctl ui`. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission.
 
 Automatic dispatch uses your installed worker CLI and can spend model credits. [Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account.
 

@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-draft
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+    with:
+      package: true
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: jobctl-*
+          merge-multiple: true
+          path: dist
+      - name: Verify archive set and create draft
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=(jobctl-*.tar.gz)
+          if [[ ${#files[@]} != 4 || ! ${files[0]} =~ ^jobctl-(v[0-9]+\.[0-9]+\.[0-9]+)- ]]; then
+            echo "Expected four versioned jobctl archives" >&2
+            exit 1
+          fi
+          tag=${BASH_REMATCH[1]}
+          for target in linux-x86_64 linux-arm64 macos-x86_64 macos-arm64; do
+            test -s "jobctl-$tag-$target.tar.gz"
+          done
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs" || gh release view "$tag" >/dev/null 2>&1; then
+            echo "Tag or release $tag already exists" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "jobctl $tag" \
+            --notes "See the [installation guide](https://docs.jobctl.systems/install) for platform selection, SHA-256 verification, and macOS signing limitations." \
+            "${files[@]}" SHA256SUMS
