@@ -1,5 +1,6 @@
 //! Git actions run in the requesting client. The daemon never executes review commands.
 mod batch;
+mod conflicts;
 mod gc;
 
 use crate::{Command, Request, daemon, output, worker::git};
@@ -14,6 +15,8 @@ use tokio::io::AsyncReadExt;
 
 #[derive(clap::Subcommand)]
 pub enum Action {
+    /// Detect potential clashes across open worker checkouts
+    Conflicts(conflicts::Options),
     /// Preview changes since the dispatched base, including untracked file names
     Diff { task: i64 },
     /// Run an explicit check in the worktree. Use only with trusted code
@@ -82,17 +85,22 @@ async fn root(path: &Path) -> Result<PathBuf> {
 }
 
 async fn patch(path: &Path, base: &str) -> Result<(String, bool)> {
+    bounded_diff(path, &[base, "--"]).await
+}
+
+async fn bounded_diff(path: &Path, args: &[&str]) -> Result<(String, bool)> {
     // Stop reading large patches at the preview limit, including on the dashboard.
     let mut child = tokio::process::Command::new("git")
         .current_dir(path)
         .args([
+            "--no-optional-locks",
+            "--literal-pathspecs",
             "diff",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
-            base,
-            "--",
         ])
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -303,6 +311,7 @@ impl Action {
             )
         };
         let task = match &self {
+            Self::Conflicts(options) => return options.run(home, actor, auto, machine).await,
             Self::Gc(gc) => return gc.run(home, actor, auto, machine).await,
             Self::Diff { task } | Self::Verify { task, .. } | Self::Integrate { task, .. } => *task,
             Self::IntegrateMany(batch) => {
@@ -390,7 +399,9 @@ impl Action {
                 crate::dependencies::after_merge(home, actor, &tree.waiting, &mut receipt).await;
                 receipt
             }
-            Self::Cleanup { .. } | Self::IntegrateMany(_) | Self::Gc(_) => unreachable!(),
+            Self::Conflicts(_) | Self::Cleanup { .. } | Self::IntegrateMany(_) | Self::Gc(_) => {
+                unreachable!()
+            }
         };
         println!("{}", serde_json::to_string_pretty(&data)?);
         Ok(())

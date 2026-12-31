@@ -14,6 +14,11 @@ use tokio::{
 type Reply = Result<Value, String>;
 pub type Mailbox = mpsc::WeakSender<Envelope>;
 pub enum Envelope {
+    Attach(
+        String,
+        i64,
+        oneshot::Sender<Result<crate::attach::Reader, String>>,
+    ),
     Client(Arc<Request>, oneshot::Sender<Reply>),
     Update(
         i64,
@@ -166,16 +171,19 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
     let initial = store.pending()?;
     let deadline = store.limits.timeout;
     let mut controls = std::collections::HashMap::new();
+    let mut feeds = crate::attach::Feeds::default();
     let spawn_jobs =
         move |jobs: Vec<crate::worker::Run>,
+              feeds: &mut crate::attach::Feeds,
               controls: &mut std::collections::HashMap<i64, oneshot::Sender<()>>| {
             for job in jobs {
+                feeds.register(&job.feed);
                 let (cancel, rx) = oneshot::channel();
                 controls.insert(job.task, cancel);
                 runtime.spawn(job.supervise(weak.clone(), rx, deadline));
             }
         };
-    spawn_jobs(initial, &mut controls);
+    spawn_jobs(initial, &mut feeds, &mut controls);
     let (reports, mut requests) = mpsc::channel::<(Arc<Request>, oneshot::Sender<Reply>)>(8);
     let analytics = std::thread::spawn(move || {
         while let Some((request, reply)) = requests.blocking_recv() {
@@ -185,13 +193,19 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
         }
     });
     let actor = std::thread::spawn(move || {
-        let refill = |store: &mut Store, controls: &mut _| match store.pending() {
-            Ok(jobs) => spawn_jobs(jobs, controls),
-            Err(e) => eprintln!("could not claim jobs: {e:#}"),
-        };
+        let refill =
+            |store: &mut Store, feeds: &mut crate::attach::Feeds, controls: &mut _| match store
+                .pending()
+            {
+                Ok(jobs) => spawn_jobs(jobs, feeds, controls),
+                Err(e) => eprintln!("could not claim jobs: {e:#}"),
+            };
         let mut stopping = false;
         while let Some(message) = rx.blocking_recv() {
             match message {
+                Envelope::Attach(actor, task, reply) => {
+                    let _ = reply.send(feeds.open(&store, &actor, task).map_err(|e| e.to_string()));
+                }
                 Envelope::Client(request, reply) => {
                     if stopping {
                         let _ = reply.send(Err("daemon is stopping".into()));
@@ -234,7 +248,7 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                                 | Command::Revise { .. }
                         )
                     {
-                        refill(&mut store, &mut controls);
+                        refill(&mut store, &mut feeds, &mut controls);
                     }
                     if result.is_ok() && store.db.total_changes() != before {
                         updates.send_replace(());
@@ -254,7 +268,7 @@ pub async fn serve(home: &Path, limits: crate::Limits) -> Result<()> {
                         .map_err(|e| format!("{e:#}"));
                     if matches!(result, Ok(true)) {
                         controls.remove(&task);
-                        refill(&mut store, &mut controls);
+                        refill(&mut store, &mut feeds, &mut controls);
                     }
                     if result.is_ok() {
                         updates.send_replace(());
@@ -324,6 +338,27 @@ async fn handle(
         Command::Inbox { wait } => wait.min(86400),
         _ => 0,
     };
+    if let Command::Attach { task, snapshot } = req.command {
+        let Ok(_permit) = waiters.try_acquire() else {
+            send(
+                &mut stream,
+                serde_json::to_vec(&Reply::Err("too many waiting clients".into()))?,
+            )
+            .await?;
+            return Ok(None);
+        };
+        let (reply, rx) = oneshot::channel();
+        tx.send(Envelope::Attach(req.actor.clone(), task, reply))
+            .await
+            .map_err(|_| anyhow::anyhow!("store unavailable"))?;
+        drop(req);
+        drop(tx);
+        match rx.await? {
+            Ok(reader) => stream_output(stream, reader, snapshot).await?,
+            Err(e) => send(&mut stream, serde_json::to_vec(&Reply::Err(e))?).await?,
+        }
+        return Ok(None);
+    }
     if matches!(req.command, Command::Subscribe) {
         let Ok(_permit) = waiters.try_acquire() else {
             stream.write_u8(0).await?;
@@ -381,4 +416,87 @@ async fn handle(
     }
     sent??;
     Ok(None)
+}
+
+async fn stream_output(
+    mut stream: UnixStream,
+    mut reader: crate::attach::Reader,
+    snapshot: bool,
+) -> Result<()> {
+    let mut last = 0;
+    loop {
+        let batch: Vec<_> = reader
+            .borrow_and_update()
+            .iter()
+            .filter(|v| v["seq"].as_u64().unwrap() > last)
+            .cloned()
+            .collect();
+        if let Some(end) = batch.last() {
+            last = end["seq"].as_u64().unwrap();
+            let bytes = serde_json::to_vec(&Reply::Ok(Value::Array(batch)))?;
+            timeout(IO_TIMEOUT, send(&mut stream, bytes)).await??;
+        }
+        if snapshot {
+            break;
+        }
+        tokio::select! {
+            _=stream.read_u8()=>return Ok(()),
+            next=reader.changed()=>if next.is_err(){break;}
+        }
+    }
+    timeout(
+        IO_TIMEOUT,
+        send(&mut stream, serde_json::to_vec(&Reply::Ok(Value::Null))?),
+    )
+    .await??;
+    Ok(())
+}
+
+pub async fn attach(
+    home: &Path,
+    actor: String,
+    auto: bool,
+    task: i64,
+    snapshot: bool,
+    machine: bool,
+) -> Result<()> {
+    use std::io::Write;
+    let mut stream = startup::connect(home, auto)
+        .await?
+        .context("daemon unavailable")?;
+    let request = Request {
+        actor,
+        command: Command::Attach { task, snapshot },
+    };
+    timeout(IO_TIMEOUT, send(&mut stream, serde_json::to_vec(&request)?)).await??;
+    let mut last = 0;
+    loop {
+        let frame = receive(&mut stream, 1024 * 1024)
+            .await
+            .context("output stream closed. Check the daemon version and task history")?;
+        let reply = serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)?;
+        if reply.is_null() {
+            return Ok(());
+        }
+        let mut out = std::io::stdout().lock();
+        for row in reply.as_array().context("invalid attachment data")? {
+            let seq = row["seq"].as_u64().context("missing sequence")?;
+            if machine {
+                writeln!(out, "{row}")?;
+            } else {
+                if seq > last + 1 {
+                    writeln!(out, "… {} earlier events omitted", seq - last - 1)?;
+                }
+                writeln!(
+                    out,
+                    "{}  {}{}",
+                    crate::output::field(row, "kind"),
+                    crate::output::clean(row["text"].as_str().unwrap_or("")),
+                    if row["truncated"] == true { "…" } else { "" }
+                )?;
+            }
+            last = seq;
+        }
+        out.flush()?;
+    }
 }

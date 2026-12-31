@@ -78,6 +78,7 @@ impl Run {
         // Reads are safe to retry. Never resend a prompt on a transport error.
         let mut failures = 0;
         let mut last = None;
+        let mut preview = String::new();
         let mut can_wait = true;
         let mut delay = Duration::from_millis(150);
         loop {
@@ -94,7 +95,12 @@ impl Run {
                         last = Some(marker);
                         delay = Duration::from_millis(150);
                     }
-                    if let Some(result) = completed(&data, &self.prompt_id)? {
+                    if let Some(result) = completed(&data, &self.prompt_id, |text| {
+                        if text != preview {
+                            self.feed.push("assistant", text);
+                            preview = text.to_owned();
+                        }
+                    })? {
                         return Ok(result);
                     }
                 }
@@ -154,7 +160,11 @@ impl Run {
     }
 }
 
-fn completed(data: &Value, prompt_id: &str) -> Result<Option<Progress>> {
+fn completed(
+    data: &Value,
+    prompt_id: &str,
+    preview: impl FnOnce(&str),
+) -> Result<Option<Progress>> {
     let messages = data.as_array().context("expected OpenCode messages")?;
     let Some(index) = messages
         .iter()
@@ -172,6 +182,19 @@ fn completed(data: &Value, prompt_id: &str) -> Result<Option<Progress>> {
         "another user message interrupted this turn"
     );
     let Some(idle) = turn.iter().find(|m| m["type"] == "idle") else {
+        if let Some(parts) = turn
+            .iter()
+            .find(|m| m["type"] == "assistant")
+            .and_then(|m| m["content"].as_array())
+        {
+            let text = parts
+                .iter()
+                .filter(|part| part["type"] == "text")
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            preview(&text);
+        }
         return Ok(None);
     };
     ensure!(

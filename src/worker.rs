@@ -92,6 +92,7 @@ pub struct Run {
     backend: Backend,
     copilot_allow_all_tools_and_paths: bool,
     pub(crate) task: i64,
+    pub(crate) feed: crate::attach::Feed,
     repo: PathBuf,
     base: String,
     branch: String,
@@ -251,7 +252,7 @@ impl Store {
              FROM runs r JOIN attempts a USING(prompt_id) LEFT JOIN backend_caps b ON b.backend=r.backend
              WHERE phase IN ('queued','preparing','watching') AND r.task_id NOT IN (SELECT task_id FROM claimed)
             )
-            SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend,c.cancel_requested,c.elapsed,v.commands,c.check_status
+            SELECT r.task_id,repo,base,branch,worktree,model,session,prompt_id,body,phase,backend,c.cancel_requested,c.elapsed,v.commands,c.check_status,c.id
             FROM candidates c JOIN runs r USING(task_id) JOIN events e ON e.id=r.input_event
             LEFT JOIN verification_plans v ON v.task_id=r.task_id
             WHERE NOT waiting OR position<=available ORDER BY waiting,c.id
@@ -261,6 +262,7 @@ impl Store {
             .query_map([self.limits.max_workers], |r| {
                 Ok(Run {
                     task: r.get(0)?,
+                    feed:crate::attach::Feed::new(r.get(0)?,r.get(15)?),
                     repo: PathBuf::from(r.get::<_, String>(1)?),
                     base: r.get(2)?,
                     branch: r.get(3)?,
@@ -414,6 +416,11 @@ impl Store {
 
 impl Run {
     async fn record(&self, tx: &Mailbox, change: Progress) -> Result<()> {
+        match &change {
+            Progress::Watching => self.feed.push("phase", "watching"),
+            Progress::Checking => self.feed.push("phase", "checking"),
+            _ => (),
+        }
         let (send, read) = oneshot::channel();
         tx.upgrade()
             .context("daemon stopped")?
@@ -436,6 +443,14 @@ impl Run {
         Ok(())
     }
     pub async fn supervise(mut self, tx: Mailbox, cancel: oneshot::Receiver<()>, seconds: u64) {
+        self.feed.push(
+            "phase",
+            if self.phase == "queued" {
+                "preparing"
+            } else {
+                "recovering"
+            },
+        );
         let remaining = seconds.saturating_sub(self.elapsed);
         let result = if self.cancelled {
             None
@@ -485,7 +500,10 @@ impl Run {
             let _ = self.record(&tx, Progress::Usage(self.usage)).await;
         }
         if let Err(e) = self.record(&tx, change).await {
+            self.feed.push("phase", "could not save result");
             eprintln!("task {} could not save result: {e:#}", self.task);
+        } else {
+            self.feed.push("phase", "finished");
         }
     }
 
@@ -542,6 +560,9 @@ impl Run {
             _ => self.cli_turn(tx).await,
         }?;
         self.remote_sent = false;
+        if let Progress::Submitted(text) | Progress::Blocked(text) = &reply {
+            self.feed.push("reply", text);
+        }
         match (self.checks.take(), reply) {
             (Some(plan), Progress::Submitted(report)) => {
                 self.record(tx, Progress::Checking).await?;

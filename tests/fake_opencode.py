@@ -41,6 +41,11 @@ else:
     text = prompt["text"]
     result = "BLOCKED: choose color" if text.endswith("Ask first") else "Completed fixture"
     data = [{"type": "user", "id": prompt["id"]}]
+    if text.endswith("Stream Wait") and not Path(".finish").exists():
+        data.insert(0, {"type": "assistant", "content": [
+            {"type": "reasoning", "text": "private reasoning"},
+            {"type": "text", "text": "work in progress"},
+        ]})
     if not text.endswith("Wait") or Path(".finish").exists():
         data[:0] = [
             {"type": "idle", "outcome": "failed" if text.endswith("Fail") else "succeeded"},

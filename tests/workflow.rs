@@ -2625,3 +2625,167 @@ fn dependencies_manual_advance_checks_branch_and_preserves_wait_on_full_queue() 
     assert_eq!(run(h, &["advance", "2"])["base"], sha);
     wait_phase(h, "2", "submitted");
 }
+
+#[test]
+fn attach_streams_before_completion_and_keeps_output_ephemeral() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start(h);
+    let id = launch(h, "codex", "Hold once");
+    wait_phase(h, &id, "watching");
+    assert!(failure(h, &["--as", "another", "attach", &id]).contains("lead"));
+    let mut attached = Server(
+        cli(h)
+            .args(["attach", &id, "--json"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = attached.0.stdout.take().unwrap();
+    let (send, read) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let value: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if send.send(value).is_err() {
+                break;
+            }
+        }
+    });
+    let next = || read.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut row = next();
+    while row["kind"] != "assistant" {
+        row = next();
+    }
+    assert_eq!(row["text"], "private intermediate");
+    assert_eq!(row["task_id"], 1);
+    assert_eq!(run(h, &["runs", &id])[0]["phase"], "watching");
+    let snapshot = cli(h)
+        .args(["--as", "worker", "attach", &id, "--snapshot"])
+        .output()
+        .unwrap();
+    assert!(snapshot.status.success());
+    assert!(
+        String::from_utf8(snapshot.stdout)
+            .unwrap()
+            .contains("private intermediate")
+    );
+    run(h, &["cancel", &id]);
+    assert_eq!(next()["text"], "finished");
+    reader.join().unwrap();
+    assert!(attached.0.wait().unwrap().success());
+    assert!(
+        !run(h, &["events"])
+            .to_string()
+            .contains("private intermediate")
+    );
+    assert!(
+        !run(h, &["logs", &id])
+            .to_string()
+            .contains("private intermediate")
+    );
+    drop(server);
+    let _server = start(h);
+    assert!(failure(h, &["attach", &id]).contains("unavailable"));
+}
+
+#[test]
+fn attach_filters_tool_arguments_and_isolates_attempts() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let id = launch(h, "codex", "Signals");
+    wait_phase(h, &id, "submitted");
+    let snapshot = || {
+        let out = cli(h).args(["attach", &id, "--snapshot"]).output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let data = snapshot();
+    assert!(data.contains("command_execution") && data.contains("private first"));
+    assert!(!data.contains("private tool") && !data.contains("Signals"));
+    run(h, &["revise", &id, "More work"]);
+    wait_phase(h, &id, "submitted");
+    let latest = snapshot();
+    assert!(!latest.contains("private first"));
+    assert!(
+        latest
+            .lines()
+            .all(|s| serde_json::from_str::<Value>(s).unwrap()["attempt"] == 2)
+    );
+}
+
+#[test]
+fn conflicts_distinguishes_shared_paths_and_overlapping_lines_without_writes() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let repo = h.join("repo");
+    for name in ["shared file", "separate", "insert", "binary"] {
+        std::fs::write(repo.join(name), "a\nb\nc\nd\ne\n").unwrap();
+    }
+    repo_git(&repo, &["add", "."]);
+    repo_git(&repo, &["commit", "-m", "baseline"]);
+    let _server = start(h);
+    let one = sibling(h, "1", "solo");
+    let two = sibling(h, "2", "different");
+    std::fs::write(one.join("shared file"), "a\nleft\nc\nd\ne\n").unwrap();
+    repo_git(&one, &["add", "shared file"]);
+    repo_git(&one, &["commit", "-m", "committed edit"]);
+    std::fs::write(two.join("shared file"), "a\nright\nc\nd\ne\n").unwrap();
+    std::fs::write(one.join("separate"), "first\nb\nc\nd\ne\n").unwrap();
+    repo_git(&one, &["add", "separate"]);
+    std::fs::write(two.join("separate"), "a\nb\nc\nd\nlast\n").unwrap();
+    for tree in [&one, &two] {
+        std::fs::write(tree.join("new\npath"), "untracked").unwrap();
+        std::fs::write(tree.join("binary"), b"\0binary").unwrap();
+        std::fs::write(tree.join("insert"), "a\nb\nnew\nc\nd\ne\n").unwrap();
+    }
+    let status = || repo_git(&one, &["status", "--porcelain"]);
+    let before = status();
+    let scan = || run(h, &["conflicts", "--repo", repo.to_str().unwrap()]);
+    let report = scan();
+    assert_eq!(report["scanned"], 2, "{report}");
+    let rows = report["shared"].as_array().unwrap();
+    let entry = |path: &str| rows.iter().find(|r| r["path"] == path).unwrap();
+    assert_eq!(rows.len(), 5, "{report}");
+    assert_eq!(entry("shared file")["risk"], "overlap");
+    assert_eq!(entry("shared file")["overlaps"][0]["line"], 2);
+    assert_eq!(entry("insert")["overlaps"][0]["after"], true);
+    assert_eq!(entry("separate")["risk"], "separate_lines");
+    assert_eq!(entry("new\npath")["risk"], "untracked");
+    assert_eq!(entry("binary")["risk"], "shared");
+    assert_eq!(status(), before);
+    assert!(!report.to_string().contains("right"));
+    run(h, &["approve", "2", "ok"]);
+    let after = scan();
+    assert_eq!(after["scanned"], 1);
+    assert_eq!(after["shared"], serde_json::json!([]));
+}
+
+#[test]
+fn attach_opencode_previews_only_visible_assistant_content() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let tree = dispatch(h, "1", "Stream Wait");
+    wait_phase(h, "1", "watching");
+    let mut snapshot = String::new();
+    for _ in 0..100 {
+        let result = cli(h).args(["attach", "1", "--snapshot"]).output().unwrap();
+        assert!(result.status.success());
+        snapshot = String::from_utf8(result.stdout).unwrap();
+        if snapshot.contains("work in progress") {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    assert!(snapshot.contains("work in progress"), "{snapshot}");
+    assert!(!snapshot.contains("private"));
+    std::fs::write(tree.join(".finish"), "").unwrap();
+    wait_phase(h, "1", "submitted");
+}

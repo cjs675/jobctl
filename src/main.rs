@@ -1,3 +1,4 @@
+mod attach;
 mod config;
 mod daemon;
 mod dependencies;
@@ -233,7 +234,19 @@ enum Command {
     #[command(skip)]
     Retained { after: i64 },
     #[command(skip)]
-    GcPage { after: i64, repo: Option<PathBuf> },
+    GcPage {
+        after: i64,
+        repo: Option<PathBuf>,
+        #[serde(default)]
+        open_only: bool,
+    },
+    /// Follow recent assistant text and activity for a worker attempt
+    Attach {
+        task: i64,
+        /// Print the available buffer and exit
+        #[arg(long)]
+        snapshot: bool,
+    },
     /// Show the task, current run and per-turn telemetry
     Inspect { task: i64 },
     /// Stream lifecycle metadata without prompts or model output
@@ -502,6 +515,17 @@ async fn run() -> Result<()> {
             key,
             command: Box::new(command),
         };
+    }
+    if let Command::Attach { task, snapshot } = command {
+        return daemon::attach(
+            &home,
+            actor,
+            !no_start,
+            task,
+            snapshot,
+            json || !io::stdout().is_terminal(),
+        )
+        .await;
     }
     if let Command::Advance { task } = command {
         let data = dependencies::advance(&home, &actor, !no_start, task).await?;

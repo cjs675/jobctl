@@ -54,6 +54,22 @@ Commit any intended edits in the worker checkout and review again before integra
 
 In the dashboard, **D** opens a snapshot. Scroll with **j/k**, PgUp or PgDn. For an approved, clean, untruncated preview, **i** then **y** requests integration. A changed worker commit or target requires a new review.
 
+## Check for overlapping edits
+
+**Unreleased on `main`.** Run `jobctl conflicts` in the repository you dispatched from, or pass `--repo DIR`. Use `jobctl conflicts --watch` to repeat the scan every two seconds and print only changed reports. Press **Ctrl+C** to stop.
+
+The scan compares each unapproved worker checkout with its dispatch commit, including committed, staged, unstaged and non-ignored untracked files. It leaves the index and working copies untouched. Check `skipped` in the JSON report for unavailable worktrees.
+
+| Risk | Meaning |
+| --- | --- |
+| `overlap` | Two tasks edited the same base lines or inserted at the same position. The report shows the first match per pair. |
+| `separate_lines` | The same file changed in distinct ranges. |
+| `untracked` | At least one worker has an untracked file at this path. |
+| `different_bases` | Workers started from different commits, so line numbers may differ. |
+| `shared` | Line comparison was inconclusive, for example with binary files or truncated diffs. |
+
+Treat this as an early warning. A clean report cannot guarantee a clean merge. Review the affected diffs before integrating.
+
 ## Combine parallel branches
 
 Use `integrate-many` for two or more approved tasks in the same repository. Commit each worker's changes, review each full commit and keep the target and worker checkouts clean. Run the preview as the lead. The order of the task IDs determines merge order.

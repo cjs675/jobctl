@@ -84,6 +84,7 @@ impl Gc {
                     call(Command::GcPage {
                         after,
                         repo: repo.clone(),
+                        open_only: false,
                     })
                     .await?
                 }

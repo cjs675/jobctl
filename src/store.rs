@@ -162,7 +162,10 @@ impl Store {
             Catalog=>self.catalog(),
             Profile{action}=>self.profile(action),
             Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),
-            GcPage{after,repo}=>list(db,"SELECT r.task_id,t.lead,t.state,r.repo,r.worktree,r.branch,r.base,
+            GcPage{after,repo:Some(repo),open_only:true}=>list(db,"SELECT t.id task_id,t.state,r.repo,r.worktree,r.branch,r.base
+                FROM tasks t JOIN runs r ON r.task_id=t.id WHERE t.state!='approved' AND t.id>? AND r.repo=?
+                ORDER BY t.id LIMIT 100",params![after,repo.to_str()]),
+            GcPage{after,repo,..}=>list(db,"SELECT r.task_id,t.lead,t.state,r.repo,r.worktree,r.branch,r.base,
                 (SELECT unixepoch()-unixepoch(created_at) FROM events WHERE task_id=t.id AND kind='approved' ORDER BY id DESC LIMIT 1) approval_age
                 FROM runs r JOIN tasks t ON t.id=r.task_id WHERE r.task_id>?1
                 AND ((?2 IS NULL AND t.lead=?3 AND t.state='approved') OR r.repo=?2)

@@ -95,6 +95,8 @@ For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requ
 
 ## Monitoring and search
 
+**Unreleased on `main`.** Use [`attach TASK [--snapshot]`](/lifecycle#attach-to-a-worker) to follow one worker attempt and [`conflicts [--repo DIR] [--watch]`](/review#check-for-overlapping-edits) to compare open worktrees. Both support JSON Lines with `--json`.
+
 | Command | Returns or changes |
 | --- | --- |
 | `board [PROJECT]` | Latest 100 tasks, also the default when stdout is redirected |

@@ -11,33 +11,70 @@ use tokio::{
 
 const MAX_EVENT: u64 = 8 * 1024 * 1024;
 
-// Match explicit assistant text only. Initialization, reasoning and tool
-// output are separate events and never count as an assistant response.
-fn assistant_text(backend: Backend, kind: &str, event: &Value) -> bool {
-    let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-    match (backend, kind) {
-        (Backend::Codex, "item.completed") => {
-            event["item"]["type"] == "agent_message" && text(&event["item"]["text"])
-        }
-        (Backend::Claude | Backend::Amp, "assistant") => {
-            let body = &event["message"]["content"];
-            text(body)
-                || body.as_array().is_some_and(|parts| {
-                    parts
-                        .iter()
-                        .any(|p| p["type"] == "text" && text(&p["text"]))
-                })
-        }
-        (Backend::Hermes, "text") => text(&event["text"]),
-        (Backend::Copilot, "assistant.message") => {
-            event["data"]["phase"] == "final_answer" && text(&event["data"]["content"])
-        }
-        (Backend::Agy, "step_update") => text(&event["step_update"]["text_delta"]),
-        _ => false,
-    }
-}
-
 impl Run {
+    // Only allowlisted display fields. Never relay the raw worker protocol.
+    fn display_event(&self, kind: &str, event: &Value) -> bool {
+        let mut responded = false;
+        let mut text = |v: &Value| {
+            if let Some(s) = v.as_str().filter(|s| !s.trim().is_empty()) {
+                self.feed.push("assistant", s);
+                responded = true;
+            }
+        };
+        match (self.backend, kind) {
+            (Backend::Codex, "item.started" | "item.completed") => {
+                let item = &event["item"];
+                match item["type"].as_str() {
+                    Some("agent_message") if kind == "item.completed" => text(&item["text"]),
+                    Some("file_change") => {
+                        for file in item["changes"].as_array().into_iter().flatten() {
+                            if let Some(path) = file["path"].as_str() {
+                                self.feed.push("file", path);
+                            }
+                        }
+                    }
+                    Some(tool @ ("command_execution" | "mcp_tool_call" | "web_search")) => {
+                        self.feed.push(
+                            "tool",
+                            &format!(
+                                "{tool} {}",
+                                if kind == "item.started" {
+                                    "started"
+                                } else {
+                                    "finished"
+                                }
+                            ),
+                        );
+                    }
+                    _ => (),
+                }
+            }
+            (Backend::Claude | Backend::Amp, "assistant") => {
+                let body = &event["message"]["content"];
+                text(body);
+                for part in body.as_array().into_iter().flatten() {
+                    if part["type"] == "text" {
+                        text(&part["text"]);
+                    } else if part["type"] == "tool_use" {
+                        self.feed
+                            .push("tool", part["name"].as_str().unwrap_or("tool call"));
+                    }
+                }
+            }
+            (Backend::Hermes, "text") => text(&event["text"]),
+            (Backend::Copilot, "assistant.message") if event["data"]["phase"] == "final_answer" => {
+                text(&event["data"]["content"])
+            }
+            (Backend::Copilot, "tool.execution_complete") => self.feed.push("tool", "finished"),
+            (Backend::Pi | Backend::Omp, "tool_execution_start" | "tool_execution_end") => {
+                self.feed.push("tool", kind)
+            }
+            (Backend::Agy, "step_update") => text(&event["step_update"]["text_delta"]),
+            _ => (),
+        }
+        responded
+    }
+
     pub(super) async fn stop_child(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
@@ -249,7 +286,7 @@ impl Run {
                 .context("missing CLI event type")?;
                 self.heartbeat(tx).await?;
                 if started && !completed {
-                    if !responded && assistant_text(self.backend, kind, &event) {
+                    if self.display_event(kind, &event) && !responded {
                         self.record(tx, Progress::FirstResponse).await?;
                         responded = true;
                     }

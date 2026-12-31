@@ -29,6 +29,16 @@ In **Runs**, press **Enter** for a snapshot and **r** to refresh. A quiet turn h
 
 `logs` shows up to 1,000 phase transitions from the start of the task. Add `--follow` to drain history and wait for updates, including future attempts. With `--json` or a pipe each line is a JSON object. **Ctrl+C** stops the follower. Logs omit prompts, reports and tool output. Read the final event with `history` and `read` for failure details.
 
+## Attach to a worker
+
+**Unreleased on `main`.** Once preparation starts, the task lead or worker can run `jobctl attach 1` to see recent output and follow that attempt until it ends. Press **Ctrl+C** to detach while work continues. Run the command again for a retry or revision.
+
+Use `jobctl attach 1 --snapshot --json` for a one-time read. Piped output also uses JSON Lines. Each record includes `task_id`, `attempt`, `seq`, `kind`, `text` and `truncated`. Gaps in sequence numbers indicate missed records.
+
+The daemon keeps the latest 32 records per attempt in memory, capped at 2,048 bytes of text each. Older completed attempts can be evicted. Restarting the daemon clears these buffers. Use `jobctl history 1` for saved events.
+
+Workers report phases and replies. Intermediate assistant text and tool activity depend on the backend. The feed omits raw tool arguments and reasoning fields. Assistant text can still contain sensitive information. Participant labels are local conventions, not authentication.
+
 ## Export local telemetry
 
 ```sh
