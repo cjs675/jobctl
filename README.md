@@ -2,15 +2,23 @@
 
 **Run coding agents in parallel from one terminal.** Give each agent a Git worktree, follow progress live, and decide what to merge.
 
-[Why jobctl](#why-jobctl) · [Get started](#get-started) · [Features](#features) · [How it works](#how-it-works) · [Where it works](#where-it-works) · [Architecture](#architecture) · [Preview](#development-preview)
+## Table of contents
 
-[![The jobctl live monitor tracks assignments, questions and worker reports across four terminal themes](docs/images/live.gif)](https://docs.jobctl.systems/dashboard)
+1. [Why jobctl?](#why-jobctl)
+2. [Get started](#get-started)
+3. [Features](#features)
+4. [How it works](#how-it-works)
+5. [Where it works](#where-it-works)
+6. [Architecture](#architecture)
+7. [Development preview](#development-preview)
 
 ## Why jobctl?
 
 One agent is fixing a cache bug. Another is writing a regression test. Which one needs your input, and which one is ready for review?
 
 The board shows both at a glance. Each task keeps its branch, conversation and review history together, so you can pick up where you left off without searching terminal scrollback.
+
+[![The jobctl live monitor tracks assignments, questions and worker reports across four terminal themes](docs/images/live.gif)](https://docs.jobctl.systems/dashboard)
 
 ## Get started
 
@@ -68,6 +76,6 @@ The [Ratatui dashboard](src/ui.rs) and CLI share a local [Tokio daemon](src/daem
 
 ---
 
-[Documentation](https://docs.jobctl.systems) · [CLI reference](https://docs.jobctl.systems/cli) · [Development](docs/development.md) · [GPL-3.0](LICENSE)
+[↑ Back to contents](#table-of-contents) · [Documentation](https://docs.jobctl.systems) · [CLI reference](https://docs.jobctl.systems/cli) · [Development](docs/development.md) · [GPL-3.0](LICENSE)
 
 [![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
