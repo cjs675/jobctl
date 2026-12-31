@@ -1,65 +1,73 @@
 # jobctl
 
-[![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
+**Run coding agents in parallel from one terminal.** Give each agent a Git worktree, follow progress live, and decide what to merge.
 
-Coordinate coding agents from one terminal. Give each worker a Git worktree, follow live activity, answer questions, and review submissions. A local SQLite database keeps the history searchable.
+[Why jobctl](#why-jobctl) · [Get started](#get-started) · [Features](#features) · [How it works](#how-it-works) · [Where it works](#where-it-works) · [Architecture](#architecture) · [Preview](#development-preview)
 
-[Documentation](https://docs.jobctl.systems) · [First handoff](https://docs.jobctl.systems/quickstart) · [Worker backends](https://docs.jobctl.systems/workers) · [CLI reference](https://docs.jobctl.systems/cli) · [Website source](website/)
+[![The jobctl live monitor tracks assignments, questions and worker reports across four terminal themes](docs/images/live.gif)](https://docs.jobctl.systems/dashboard)
 
-![Live view cycles through Mint, Dracula, Solarized Light and Gruvbox Dark as workers receive assignments and submit reports](docs/images/live.gif)
+## Why jobctl?
+
+One agent is fixing a cache bug. Another is writing a regression test. Which one needs your input, and which one is ready for review?
+
+The board shows both at a glance. Each task keeps its branch, conversation and review history together, so you can pick up where you left off without searching terminal scrollback.
 
 ## Get started
 
-Install with [Homebrew](https://github.com/cjs675/homebrew-tap) on macOS or Linux.
+Install with Homebrew on macOS or Linux, then open the dashboard.
 
 ```sh
 brew install cjs675/tap/jobctl
 jobctl
 ```
 
-On Linux, see [APT, DNF and pacman instructions](https://docs.jobctl.systems/install#linux-package-managers). You can also [download a release](https://github.com/cjs675/jobctl/releases/latest) or [build from source](https://docs.jobctl.systems/install#build-from-source).
+Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kbd> to close the dashboard while workers continue.
 
-Try a temporary dashboard with [Docker](https://docs.jobctl.systems/install#run-with-docker) on Linux AMD64 or ARM64. Exiting removes this container and its history.
+[Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account. Automatic dispatch uses your installed, authenticated worker CLI and can spend model credits.
 
-```sh
-docker run --rm --init -it ghcr.io/cjs675/jobctl:0.3.0
+## Features
+
+- **Mix agents.** Choose from [eight backends](https://docs.jobctl.systems/workers), including Codex, Claude Code and OpenCode.
+- **Separate edits.** Each dispatched task gets its own branch and [Git worktree](https://docs.jobctl.systems/worktrees).
+- **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard).
+- **Searchable history.** Find past decisions with `jobctl recall`, even after a restart.
+
+## How it works
+
+1. **Assign** the cache fix and the regression test to separate workers. Dispatch both from the same commit.
+2. **Answer** a question from the test writer. “Check that the balance updates after a refresh.” The worker resumes in the same session.
+3. **Review** each report and diff. Request changes or [approve the work](https://docs.jobctl.systems/review). You decide which commits to merge and when.
+
+## Where it works
+
+| Environment | Platform support | Install |
+| :--- | :--- | :--- |
+| macOS | Apple Silicon, Intel | Homebrew or [release archive](https://github.com/cjs675/jobctl/releases/latest) |
+| Linux | x86_64, ARM64 | Homebrew, [APT, DNF or pacman](https://docs.jobctl.systems/install#linux-package-managers) |
+| Docker | Linux AMD64, ARM64 | [`ghcr.io/cjs675/jobctl:0.3.0`](https://docs.jobctl.systems/install#run-with-docker) |
+| Windows | WSL 2 (unverified) | [Linux setup](https://docs.jobctl.systems/install#windows) inside WSL |
+
+Prebuilt Linux binaries require glibc 2.39 or newer. The pacman package is x86_64 only. For older systems, [build from source](https://docs.jobctl.systems/install#build-from-source).
+
+## Architecture
+
+```text
+CLI ───────┐                              ┌── SQLite + FTS5
+           ├── Unix socket ── Rust daemon ┤
+Dashboard ─┘                              └── Worker CLIs + Git
 ```
 
-The dashboard starts the daemon in the background. Press **n** to launch a task, **f** for the live monitor, or **Enter** to review a submission. **q** returns to your shell while workers continue. Press **Ctrl+C** twice to stop an idle daemon and exit.
+The [Ratatui dashboard](src/ui.rs) and CLI share a local [Tokio daemon](src/daemon.rs). The [store](src/store.rs) updates task state, history and full-text search in one transaction. Data lives in `~/.jobctl` by default.
 
-In v0.3.0 and later, press **Ctrl+P** for commands, **p** for projects, or **z** to focus on a task. The [dashboard](https://docs.jobctl.systems/dashboard) updates on changes. [Worker limits](https://docs.jobctl.systems/cli#worker-limits) default to four active turns and 32 waiting.
+## Development preview
 
-Automatic dispatch uses your installed worker CLI and can spend model credits. [Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account.
+[**v0.3.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. **v0.4 on `main`** adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), and [integration checks across approved branches](docs/review.md#combine-parallel-branches).
 
-## Website themes
+> [!WARNING]
+> Use a separate `JOBCTL_HOME` to try v0.4. Before upgrading an existing home, finish active work, stop the daemon and back up the entire directory. The first start migrates the database to schema 8. Older versions cannot reopen it.
 
-The [website](website/) opens in **Gruvbox Light**, with warm ivory surfaces, dark ink and a rust accent. Each theme preview shows the background, selection, text and two accent colors. Press **t** or select the palette icon to browse ten themes. Type to filter, use **↑** and **↓** to preview, then press **Enter** to save or **Esc** to cancel. You can also tap a theme to save it. Your browser remembers the choice separately from the terminal app.
+---
 
-## Try v0.4 on `main`
+[Documentation](https://docs.jobctl.systems) · [CLI reference](https://docs.jobctl.systems/cli) · [Development](docs/development.md) · [GPL-3.0](LICENSE)
 
-**Before upgrading**, stop the old daemon and back up your entire jobctl home. The development build migrates the database to schema 8. Older binaries cannot reopen it. See the [upgrade notes](docs/lifecycle.md).
-
-To explore the new commands in a separate home, run this from a source checkout with stable Rust installed. This example creates a manual assignment without launching a model.
-
-```sh
-cargo +stable build --locked
-(
-  JOBCTL_HOME="$(mktemp -d)" || exit 1
-  export JOBCTL_HOME
-  ./target/debug/jobctl assign demo reviewer "Review pagination"
-  ./target/debug/jobctl telemetry --json
-  ./target/debug/jobctl daemon stop
-)
-```
-
-| Goal | Command |
-| --- | --- |
-| [Configure project roles](docs/cli.md#project-worker-roles) | `jobctl init` creates `jobctl.toml`. Review it before running `jobctl run builder "Implement pagination"`. |
-| [Connect an MCP client](docs/cli.md#connect-an-mcp-client) | `jobctl --as reviewer mcp` serves seven read tools over stdio. Add `--allow-handoffs` for manual task updates. |
-| [Follow local telemetry](docs/lifecycle.md#export-local-telemetry) | `jobctl events --follow --json` streams metadata without message bodies. Resume with `--after ID`. |
-| [Compare worker outcomes](docs/lifecycle.md#compare-attempts) | `jobctl stats --week --by model` shows approvals, revisions, run time, decision wait and available costs. |
-| [Test parallel branches together](docs/review.md#combine-parallel-branches) | `jobctl integrate-many 42 43 --into main -- cargo test` previews approved tasks in a temporary worktree. After review, insert `--confirm PREVIEW_ID` ahead of `--` to apply. |
-
-In the dashboard, press **m** on an assignment to pick a worker model, **Enter** in Runs to inspect, cancel or retry a turn, and **D** to review changes.
-
-[Dashboard shortcuts](https://docs.jobctl.systems/dashboard) · [Troubleshooting](https://docs.jobctl.systems/troubleshooting) · [Development](docs/development.md)
+[![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
