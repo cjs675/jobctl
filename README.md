@@ -71,7 +71,7 @@ jobctl keeps unread deliveries, per-worker counts and project timelines indexed.
 
 ## Releases and upgrades
 
-### Unreleased on `main`
+### v0.5.0 on `main` (unreleased)
 
 - [Follow live worker output](docs/lifecycle.md#attach-to-a-worker) with `jobctl attach 1`. Add `--snapshot` to read recent output once.
 - Run `jobctl conflicts --watch` from the dispatch repository to [spot overlapping edits](docs/review.md#check-for-overlapping-edits) before review.
