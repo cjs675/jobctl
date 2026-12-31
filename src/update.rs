@@ -23,6 +23,29 @@ pub struct Options {
     /// Stop the idle daemon and upgrade through the jobctl Homebrew tap
     #[arg(long)]
     install: bool,
+    /// Upgrade jobctl through Homebrew on dashboard shutdown (Ctrl+C twice)
+    #[arg(long, value_parser=["on","off"], conflicts_with_all=["check","install"])]
+    auto: Option<String>,
+}
+
+pub fn automatic(home: &Path) -> bool {
+    let path = home.join("auto-update");
+    path.symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == 3)
+        && fs::read(path).is_ok_and(|s| s == b"on\n")
+}
+
+pub fn set_automatic(home: &Path, enabled: bool) -> Result<()> {
+    ensure!(
+        !enabled || homebrew().is_some(),
+        "Automatic updates require the cjs675/tap Homebrew installation."
+    );
+    daemon::prepare(home)?;
+    let pref = tempfile::NamedTempFile::new_in(home)?;
+    use std::io::Write;
+    writeln!(pref.as_file(), "{}", if enabled { "on" } else { "off" })?;
+    pref.persist(home.join("auto-update"))?;
+    Ok(())
 }
 
 // Resolve the owning Homebrew installation, even with several prefixes on PATH.
@@ -147,7 +170,7 @@ async fn formula(path: &Path) -> Result<Value> {
     Ok(formula)
 }
 
-pub async fn install(home: &Path, actor: &str, release: &Release) -> Result<()> {
+async fn install(home: &Path, stop_as: Option<&str>, release: &Release) -> Result<()> {
     let path = release
         .brew
         .as_ref()
@@ -178,17 +201,22 @@ pub async fn install(home: &Path, actor: &str, release: &Release) -> Result<()> 
     );
     // Serialize startup against the idle-only stop and the package replacement.
     let _gate = lock("startup.lock")?;
-    daemon::call(
-        home,
-        Request {
-            actor: actor.to_owned(),
-            command: Command::Daemon {
-                action: DaemonAction::Stop,
+    if let Some(actor) = stop_as {
+        daemon::call(
+            home,
+            Request {
+                actor: actor.to_owned(),
+                command: Command::Daemon {
+                    action: DaemonAction::Stop,
+                },
             },
-        },
-        false,
-    )
-    .await?;
+            false,
+        )
+        .await?;
+    } else {
+        // The dashboard already stopped its daemon. Never stop a replacement.
+        ensure!(automatic(home), "Automatic updates disabled");
+    }
     let _daemon = lock("jobctl.lock")?;
     brew(path, &["upgrade", FORMULA]).await?;
     let info = formula(path).await?;
@@ -202,19 +230,57 @@ pub async fn install(home: &Path, actor: &str, release: &Release) -> Result<()> 
     Ok(())
 }
 
+pub async fn after_dashboard(
+    home: &Path,
+    actor: &str,
+    confirmed: Option<Release>,
+    stopped: bool,
+) -> Result<()> {
+    let (release, stop_as) = if let Some(release) = confirmed {
+        (release, Some(actor))
+    } else if stopped && automatic(home) && homebrew().is_some() {
+        eprintln!("Checking for jobctl updates…");
+        let release = check().await?;
+        if !release.available {
+            return Ok(());
+        }
+        (release, None)
+    } else {
+        return Ok(());
+    };
+    eprintln!("Updating jobctl to {} through Homebrew…", release.latest);
+    install(home, stop_as, &release).await?;
+    println!(
+        "Installed jobctl {}. Reopen jobctl to use it.",
+        release.latest
+    );
+    Ok(())
+}
+
 pub async fn run(home: &Path, actor: &str, options: Options, machine: bool) -> Result<()> {
+    if let Some(setting) = options.auto {
+        let enabled = setting == "on";
+        set_automatic(home, enabled)?;
+        if machine {
+            println!("{}", json!({"auto":enabled}));
+        } else {
+            println!("Automatic updates on dashboard shutdown (Ctrl+C twice) are {setting}.");
+        }
+        return Ok(());
+    }
     let release = check().await?;
     let installed = options.install && release.available;
     if installed {
         if !machine {
             eprintln!("Updating jobctl to {} through Homebrew…", release.latest);
         }
-        install(home, actor, &release).await?;
+        install(home, Some(actor), &release).await?;
     }
     if machine {
         println!(
             "{}",
-            json!({"current":CURRENT,"latest":release.latest.to_string(),"available":release.available,"homebrew":release.managed(),"installed":installed,"guide":GUIDE})
+            json!({"current":CURRENT,"latest":release.latest.to_string(),"available":release.available,
+            "homebrew":release.managed(),"auto":automatic(home),"installed":installed,"guide":GUIDE})
         );
     } else if installed {
         println!(

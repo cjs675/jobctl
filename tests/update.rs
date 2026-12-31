@@ -92,6 +92,10 @@ esac"#,
     assert!(!h.join("commands").exists());
     fs::write(&receipt, r#"{"source":{"tap":"cjs675/tap"}}"#).unwrap();
     assert_eq!(check(cli(), &["update"])["homebrew"], true);
+    assert_eq!(check(cli(), &["update", "--auto", "on"])["auto"], true);
+    assert_eq!(check(cli(), &["update"])["auto"], true);
+    assert_eq!(check(cli(), &["update", "--auto", "off"])["auto"], false);
+    assert_eq!(check(cli(), &["update"])["auto"], false);
     assert!(!h.join("commands").exists());
     assert!(
         !cli()

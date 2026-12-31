@@ -89,6 +89,7 @@ impl Palette {
                 Char('v'),
             ),
             ("refresh", "Refresh now", "r", Char('r')),
+            ("update", "Check for jobctl updates", "U", Char('U')),
             ("help", "Keyboard shortcuts", "?", Char('?')),
             ("quit", "Close dashboard", "q", Char('q')),
         ]);
@@ -185,7 +186,7 @@ impl Palette {
                 ("Ctrl+U / D", "Scroll half a page"),
                 ("n / d / D", "New / dispatch / diff"),
                 ("Enter / a", "Respond / acknowledge"),
-                ("/   t", "Filter / themes"),
+                ("/  t  U", "Filter / themes / updates"),
                 ("q / ^C ^C", "Quit / stop idle daemon"),
             ];
             let lines = shortcuts.map(|(key, label)| {

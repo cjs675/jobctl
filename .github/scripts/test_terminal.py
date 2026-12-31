@@ -5,7 +5,9 @@ import fcntl
 import json
 import os
 import pty
+from pathlib import Path
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -25,14 +27,20 @@ def expect(fd, text):
     raise RuntimeError(f"Waiting for {text!r}, got {screen[-200:]!r}")
 
 
-def dashboard(binary, env, stop):
+def dashboard(binary, env, action):
     pid, fd = pty.fork()
     if pid == 0:
         fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 110, 0, 0))
         os.execvpe(binary, [binary], env)
     try:
         expect(fd, b"Board")
-        if stop:
+        if action == "install":
+            os.write(fd, b"U")
+            expect(fd, b"99.0.0")
+            os.write(fd, b"i")
+            expect(fd, b"Install now?")
+            os.write(fd, b"y")
+        elif action == "stop":
             os.write(fd, b"\x03")
             expect(fd, b"Ctrl+C again")
             os.write(fd, b"\x03")
@@ -52,6 +60,20 @@ def dashboard(binary, env, stop):
             expect(fd, b"started")
             os.write(fd, b"f")
             expect(fd, b"Board")
+            os.write(fd, b"\x10")
+            expect(fd, b"Command palette")
+            os.write(fd, b"/update\r")
+            expect(fd, b"99.0.0")
+            os.write(fd, b"i")
+            expect(fd, b"Install now?")
+            os.write(fd, b"\x1b")
+            expect(fd, b"auto-update")
+            os.write(fd, b"a")
+            expect(fd, b"automatic")
+            os.write(fd, b"y")
+            expect(fd, b"Enabled")
+            os.write(fd, b"\x1b")
+            expect(fd, b"\x1b")
             os.write(fd, b"\x10")
             expect(fd, b"Command palette")
             os.write(fd, b"/help\r")
@@ -80,19 +102,55 @@ def dashboard(binary, env, stop):
 
 def main(binary):
     with tempfile.TemporaryDirectory(dir="/tmp") as home:
-        env = dict(os.environ, JOBCTL_HOME=home, TERM="xterm-256color", JOBCTL_NO_MOTION="1")
+        root = Path(home)
+        keg = root / "Cellar/jobctl/test"
+        (keg / "bin").mkdir(parents=True)
+        (keg / "INSTALL_RECEIPT.json").write_text('{"source":{"tap":"cjs675/tap"}}')
+        binary = shutil.copy(binary, str(keg / "bin/jobctl"))
+        tools = root / "bin"
+        tools.mkdir()
+        curl = tools / "curl"
+        curl.write_text("""#!/bin/sh
+echo checked >> "$JOBCTL_HOME/checks"
+echo '{"tag_name":"v99.0.0","draft":false,"prerelease":false}'
+""")
+        brew = tools / "brew"
+        brew.write_text("""#!/bin/sh
+case "$1" in
+  update) ;;
+  info) echo '{"formulae":[{"full_name":"cjs675/tap/jobctl","versions":{"stable":"99.0.0"},"pinned":false,"linked_keg":"99.0.0"}]}' ;;
+  upgrade) test ! -e "$JOBCTL_HOME/jobctl.sock" && touch "$JOBCTL_HOME/installed" ;;
+  *) exit 1 ;;
+esac
+""")
+        for tool in [curl, brew]:
+            tool.chmod(0o755)
+        env = dict(os.environ, JOBCTL_HOME=home, TERM="xterm-256color", JOBCTL_NO_MOTION="1",
+                   PATH=f"{tools}:/usr/bin:/bin")
 
         def daemon(action):
             result = subprocess.check_output([binary, "daemon", action], env=env, timeout=10)
             return json.loads(result)["status"]
 
         try:
-            dashboard(binary, env, stop=False)
+            dashboard(binary, env, "stop")
+            assert not (root / "checks").exists()
+            dashboard(binary, env, "quit")
             if daemon("status") != "running":
                 raise RuntimeError("The daemon did not survive closing the dashboard")
-            dashboard(binary, env, stop=True)
+            assert not (root / "installed").exists()
+            assert (root / "checks").read_text().splitlines() == ["checked"]
+            dashboard(binary, env, "stop")
             if daemon("status") != "stopped":
                 raise RuntimeError("Double Ctrl+C left the daemon running")
+            assert (root / "installed").exists()
+            assert (root / "checks").read_text().splitlines() == ["checked", "checked"]
+            (root / "installed").unlink()
+            subprocess.check_output([binary, "update", "--auto", "off"], env=env, timeout=10)
+            dashboard(binary, env, "install")
+            assert daemon("status") == "stopped"
+            assert (root / "installed").exists()
+            assert (root / "checks").read_text().splitlines() == ["checked"] * 3
         finally:
             daemon("stop")
 

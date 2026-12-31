@@ -27,6 +27,14 @@ The sidebar shows open task counts by project. Worker symbols show blocked `?`, 
 
 Press `z` to fill the dashboard with the selected task, inbox message or run. Use `j` / `k` to change rows and `h` / `l` to browse task history. Press `z` or Esc to return. jobctl saves the sidebar and focus preferences in `$JOBCTL_HOME/layout.json`. The selected project and worker only apply to the current session.
 
+## Update jobctl
+
+In the v0.4 development build, press **U** or choose `/update` from the command palette to compare your version with the latest stable release on GitHub. Press **r** to retry or **Esc** to close the panel and cancel a pending check.
+
+For [Homebrew installations](/install#check-for-updates), press **i** to install an available update or **a** to change automatic updates. Confirm with **y**. Installation closes the dashboard and requires an idle daemon. Reopen jobctl after the upgrade.
+
+Automatic updates run only when enabled and you shut down the idle daemon with **Ctrl+C** twice. Press **q** to leave workers running and skip the check.
+
 ## Manage a worker from the dashboard
 
 These controls require the v0.4 development build on main.

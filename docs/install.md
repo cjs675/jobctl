@@ -35,6 +35,10 @@ On a Homebrew installation from `cjs675/tap`, run `jobctl update --install` to r
 
 The Homebrew binary is shared across homes. Finish work in all homes and back up your data before a schema upgrade. Other installation methods can check for updates and follow the relevant instructions on this page.
 
+**Automatic updates are off by default.** Run `jobctl update --auto on` or enable them in the [dashboard](/dashboard#update-jobctl). When you press **Ctrl+C** twice to stop an idle daemon and exit, jobctl checks for a newer stable release and installs it through Homebrew. If a new daemon starts during the check, the upgrade waits for another shutdown. There is no background timer. Pressing **q** or running `jobctl daemon stop` skips the check.
+
+The preference is saved in `$JOBCTL_HOME/auto-update`. Run `jobctl update --auto off` to disable it. Changing the setting requires no network connection.
+
 ## Run with Docker
 
 The [GitHub Container Registry image](https://github.com/users/cjs675/packages/container/package/jobctl) includes jobctl and Git for Linux on AMD64 and ARM64. Docker selects the architecture. Pin a release for repeatable installs or use `latest` for the current stable release.

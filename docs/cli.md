@@ -22,7 +22,7 @@ Use `--no-start` in scripts that should fail if the daemon is unavailable. Help,
 | `daemon stop` | Stop the daemon once queued and active worker turns have finished. If any remain, the command exits with an error. |
 | `serve` | Run in the foreground for debugging or a service manager |
 | `ui` | Open the dashboard, also the default in a terminal |
-| `update [--check \| --install]` | [Check stable releases or upgrade through Homebrew](/install#check-for-updates) (v0.4) |
+| `update` | [Check stable releases](/install#check-for-updates). Homebrew users can add `--install` or set `--auto on` or `--auto off` (v0.4). |
 | `theme [NAME]` | List or save themes, even with the daemon stopped |
 
 ## Worker limits

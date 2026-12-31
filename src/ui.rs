@@ -7,6 +7,7 @@ mod models;
 mod motion;
 mod palette;
 mod picker;
+mod updates;
 mod workspace;
 use crate::Scope;
 use palette::Palette;
@@ -87,6 +88,9 @@ struct ReportPage {
 
 #[derive(Default)]
 struct App {
+    update: Option<updates::Panel>,
+    install: Option<crate::update::Release>,
+    stopped: bool,
     report: Option<ReportPage>,
     workspace: Workspace,
     capacity: crate::store::Capacity,
@@ -276,6 +280,17 @@ impl App {
     async fn input(&mut self, client: &Client<'_>, key: KeyEvent) -> Result<bool> {
         use KeyCode::*;
         self.notice = None;
+        if let Some(mut panel) = self.update.take() {
+            match panel.input(key.code, client.home) {
+                updates::Action::Stay => self.update = Some(panel),
+                updates::Action::Close => (),
+                updates::Action::Install(release) => {
+                    self.install = Some(release);
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
         let overlay = match (&mut self.inspector, &mut self.diff) {
             (Some(view), _) => Some(view.input(client, key.code).await),
             (_, Some(view)) => Some(view.input(client, key.code).await),
@@ -389,6 +404,10 @@ impl App {
         } else {
             return Ok(true);
         };
+        if code == Char('U') {
+            self.update = Some(updates::Panel::open(client.home));
+            return Ok(true);
+        }
         if code == Char('?') {
             self.palette = Some(Palette::help());
             return Ok(true);
@@ -688,7 +707,14 @@ async fn run_inner(
         event::DisableBracketedPaste
     );
     ratatui::restore();
-    result
+    result?;
+    crate::update::after_dashboard(
+        home,
+        &client.actor,
+        app.install,
+        app.stopped && !app.pick_only,
+    )
+    .await
 }
 
 async fn event_loop(
@@ -713,6 +739,9 @@ async fn event_loop(
         shutdown = shutdown.filter(|notice| now < notice.deadline);
         terminal.draw(|frame| {
             screen.render(frame, app, &client.actor);
+            if let Some(panel) = &app.update {
+                panel.draw(frame, app.theme);
+            }
             if let Some(notice) = &shutdown {
                 notice.draw(frame, app.theme);
             }
@@ -729,6 +758,13 @@ async fn event_loop(
         // animation or transient notice, there is no timer to wake an idle UI.
         let next_key = std::future::poll_fn(|cx| std::pin::Pin::new(&mut events).poll_next(cx));
         let input = tokio::select! {
+            result = updates::poll(&mut app.update) => {
+                if let Some(panel) = &mut app.update {
+                    panel.finish(result);
+                }
+                screen.invalidate();
+                continue;
+            }
             n = updates.read(&mut signals) => {
                 if n? == 0 { break; }
                 screen.invalidate();
@@ -772,7 +808,10 @@ async fn event_loop(
                             })
                             .await
                         {
-                            Ok(_) => break,
+                            Ok(_) => {
+                                app.stopped = true;
+                                break;
+                            }
                             Err(e) => ShutdownNotice {
                                 deadline: Instant::now() + Duration::from_secs(4),
                                 error: Some(clean(&e.to_string())),
