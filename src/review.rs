@@ -16,7 +16,10 @@ pub enum Action {
     /// Run an explicit check in the worktree. Use only with trusted code
     Verify {
         task: i64,
-        #[arg(last = true, required = true)]
+        /// Run the trusted target repository's verify.commands
+        #[arg(long, conflicts_with = "command")]
+        configured: bool,
+        #[arg(last = true, required_unless_present="configured",num_args=1..)]
         command: Vec<String>,
     },
     /// Fast-forward the checked-out target branch to an approved, reviewed commit
@@ -222,6 +225,19 @@ impl Tree {
     }
 }
 
+fn run_checks(path: &Path, commands: &[Vec<String>]) -> Result<()> {
+    for command in commands {
+        let program = command.first().context("missing check command")?;
+        let status = std::process::Command::new(program)
+            .args(&command[1..])
+            .current_dir(path)
+            .stdout(std::io::stderr())
+            .status()?;
+        ensure!(status.success(), "check failed ({status})");
+    }
+    Ok(())
+}
+
 fn approved(row: &Value, actor: &str) -> Result<()> {
     ensure!(
         row["lead"] == actor,
@@ -313,7 +329,11 @@ impl Action {
                 }
                 data
             }
-            Self::Verify { command, .. } => {
+            Self::Verify {
+                command,
+                configured,
+                ..
+            } => {
                 ensure!(row["lead"] == actor, "only the lead can run checks");
                 ensure!(
                     !matches!(
@@ -322,12 +342,12 @@ impl Action {
                     ),
                     "worker still active"
                 );
-                let status = std::process::Command::new(&command[0])
-                    .args(&command[1..])
-                    .current_dir(&tree.tree)
-                    .stdout(std::io::stderr())
-                    .status()?;
-                ensure!(status.success(), "check failed ({status})");
+                let checks = if configured {
+                    crate::config::checks(&tree.repo)?
+                } else {
+                    vec![command]
+                };
+                run_checks(&tree.tree, &checks)?;
                 json!({"task_id":task,"passed":true})
             }
             Self::Integrate { commit, into, .. } => {

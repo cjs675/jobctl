@@ -220,7 +220,7 @@ impl Store {
             _ => {
                 let tx = self.db.transaction()?;
                 let (result,enqueued)=if let Once{key,command}=command {
-                    ensure!(matches!(**command,Assign(_)|Dispatch{..}),"invalid request");
+                    ensure!(matches!(**command,Assign(_)|Dispatch{..}|Launch{..}),"invalid request");
                     label(key)?;
                     let data=serde_json::to_string(command)?;
                     if let Some((saved,reply))=tx.query_row("SELECT command,reply FROM requests WHERE actor=? AND key=?", params![actor,key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {

@@ -1616,3 +1616,62 @@ fn weekly_stats_count_decisions_wait_and_partial_prices_once() {
         0.75
     );
 }
+
+#[test]
+fn toml_roles_launch_atomically_and_checks_require_opt_in() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let repo = h.join("repo");
+    let root = repo.to_str().unwrap();
+    let path = repo.join("jobctl.toml");
+    let init = ["init", "--repo", root];
+    run(h, &init);
+    let template = std::fs::read_to_string(&path).unwrap();
+    assert!(template.contains("[workers.builder]"));
+    assert!(failure(h, &init).contains("exists"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), template);
+    let server = start(h);
+    let config = r#"[project]
+name="example"
+default_branch="main"
+[workers.builder]
+backend="codex"
+model="tiny"
+[verify]
+commands=[["touch","verified"], ["test","-f","verified"]]
+"#;
+    let launch = [
+        "run",
+        "builder",
+        "Complete",
+        "--repo",
+        root,
+        "--request-id",
+        "first",
+    ];
+    std::fs::write(&path, config.replace("main", "another")).unwrap();
+    assert!(failure(h, &launch).contains("branch"));
+    std::fs::write(&path, config.replace("model", "modle")).unwrap();
+    assert!(failure(h, &launch).contains("modle"));
+    std::fs::write(&path, config).unwrap();
+    assert!(failure(h, &["run", "missing", "Complete", "--repo", root]).contains("missing"));
+    assert_eq!(run(h, &["board"]), serde_json::json!([]));
+    let receipt = run(h, &launch);
+    assert_eq!(run(h, &launch), receipt);
+    wait_phase(h, "1", "submitted");
+    let task = run(h, &["inspect", "1"]);
+    assert_eq!(task["worker"], "builder");
+    assert_eq!(task["project"], "example");
+    assert_eq!(task["backend"], "codex");
+    assert_eq!(task["model"], "tiny");
+    let tree = Path::new(task["worktree"].as_str().unwrap());
+    assert!(!tree.join("verified").exists());
+    std::fs::write(tree.join("jobctl.toml"), "bad config").unwrap();
+    assert_eq!(run(h, &["verify", "1", "--configured"])["passed"], true);
+    assert!(tree.join("verified").exists());
+    assert!(!repo.join("verified").exists());
+    std::fs::write(&path, config.replace("touch", "false")).unwrap();
+    assert!(failure(h, &["verify", "1", "--configured"]).contains("check failed"));
+    drop(server);
+}

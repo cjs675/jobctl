@@ -87,7 +87,7 @@ Quote text containing spaces. Messages including attachments have a 256 KiB limi
 | `cleanup [TASK] --dry-run [--older-than DAYS]` | Preview eligibility for worktree removal |
 | `cleanup TASK --confirm [--older-than DAYS]` | Remove one clean, approved, integrated worktree |
 
-For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requests) with `assign` or noninteractive `dispatch`.
+For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requests) with `assign`, `run` or noninteractive `dispatch`.
 
 ## Monitoring and search
 
@@ -101,3 +101,32 @@ For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requ
 | `read EVENT` | Full message and any attachment |
 | `ack EVENT` | Mark a received event read and keep its history |
 | `recall PROJECT QUERY` | Up to five ranked snippets containing all search terms |
+
+## Project worker roles
+
+Run `jobctl init` in a repository to create `jobctl.toml` at its root. This preserves an existing file. Review the settings before using a checkout you did not create.
+
+```toml
+[project]
+name = "store"
+default_branch = "main"
+
+[workers.builder]
+backend = "codex"
+# model = "your-model"
+
+[workers.reviewer]
+backend = "claude"
+
+[verify]
+commands = [["cargo", "fmt", "--check"], ["cargo", "test"]]
+```
+
+```sh
+jobctl run builder "Implement pagination" --spec plan.md --request-id pagination-1
+jobctl verify 1 --configured
+```
+
+Both `init` and `run` accept `--repo DIR`. The role name becomes the worker label. `run` resolves the repository HEAD, checks the optional branch guard and submits assignment and dispatch together. Omit the model to use worker defaults. Unknown settings fail validation. Daemon limits still apply across projects.
+
+Checks only run on explicit request. Review the target repository's commands and trust the code being tested first. Each list contains an executable and its arguments. Checks run directly in the worker checkout and stop at the first failure. The worker's copy of the configuration cannot choose these commands.

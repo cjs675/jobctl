@@ -1,0 +1,139 @@
+//! Repository settings are only loaded by explicit client commands.
+use crate::{
+    Assignment, Command, DispatchOptions,
+    worker::{Backend, git},
+};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    project: Project,
+    workers: BTreeMap<String, Role>,
+    verify: Option<Verify>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Project {
+    name: String,
+    default_branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Role {
+    backend: Backend,
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Verify {
+    commands: Vec<Vec<String>>,
+}
+
+fn load(repo: &Path) -> Result<Config> {
+    let path = repo.join("jobctl.toml");
+    let contents =
+        fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    toml::from_str(&contents).map_err(|e| anyhow::anyhow!("invalid jobctl.toml: {}", e.message()))
+}
+
+pub async fn init(repo: &Path) -> Result<()> {
+    let root = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"]).await?);
+    let name = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("project");
+    let branch = git(&root, &["branch", "--show-current"]).await?;
+    let mut template = format!("[project]\nname = {}\n", toml::Value::String(name.into()));
+    if !branch.is_empty() {
+        template.push_str(&format!(
+            "default_branch = {}\n",
+            toml::Value::String(branch)
+        ));
+    }
+    template.push_str(
+        r#"
+[workers.builder]
+backend = "codex"
+# model = "your-model"
+
+# [verify]
+# commands = [["cargo", "test"]]
+"#,
+    );
+    let path = root.join("jobctl.toml");
+    let mut file = fs::File::create_new(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => anyhow::anyhow!("{} already exists", path.display()),
+        _ => anyhow::anyhow!("cannot create {}: {}", path.display(), e.kind()),
+    })?;
+    file.write_all(template.as_bytes())?;
+    println!("{}", serde_json::json!({"created":path}));
+    Ok(())
+}
+
+pub async fn launch(
+    repo: PathBuf,
+    worker: String,
+    title: String,
+    mut spec: Option<String>,
+) -> Result<Command> {
+    let mut options = DispatchOptions {
+        repo,
+        backend: Backend::default(),
+        model: None,
+        base: String::new(),
+    };
+    options.resolve().await?;
+    let mut config = load(&options.repo)?;
+    let role = config
+        .workers
+        .remove(&worker)
+        .with_context(|| format!("unknown worker role '{worker}' in jobctl.toml"))?;
+    if let Some(expected) = config.project.default_branch {
+        ensure!(
+            !expected.is_empty()
+                && git(&options.repo, &["branch", "--show-current"]).await? == expected,
+            "jobctl.toml requires branch {expected}"
+        );
+    }
+    options.backend = role.backend;
+    options.model = role.model;
+    options.validate_model()?;
+    if let Some(path) = &mut spec {
+        crate::read_markdown("--spec", path)?;
+    }
+    Ok(Command::Launch {
+        assignment: Assignment {
+            project: config.project.name,
+            worker,
+            title,
+            spec,
+        },
+        options,
+    })
+}
+
+pub fn checks(repo: &Path) -> Result<Vec<Vec<String>>> {
+    let commands = load(repo)?
+        .verify
+        .context("missing [verify] in jobctl.toml")?
+        .commands;
+    ensure!(
+        !commands.is_empty()
+            && commands
+                .iter()
+                .all(|c| c.first().is_some_and(|s| !s.trim().is_empty())),
+        "expected nonempty verify.commands argument lists"
+    );
+    Ok(commands)
+}

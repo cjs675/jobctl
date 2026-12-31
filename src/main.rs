@@ -1,3 +1,4 @@
+mod config;
 mod daemon;
 mod lifecycle;
 mod output;
@@ -162,6 +163,22 @@ struct Limits {
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
+    /// Create a jobctl.toml template in the Git root
+    #[serde(skip)]
+    Init {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Assign and dispatch a worker role from a trusted jobctl.toml
+    #[serde(skip)]
+    Run {
+        role: String,
+        title: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        spec: Option<String>,
+    },
     /// Diagnose the current repository, daemon and worker executables without starting them
     #[serde(skip)]
     Doctor {
@@ -245,7 +262,7 @@ enum Command {
     Serve(Limits),
     /// Create a task and send it to the named worker
     Assign(Assignment),
-    // Dashboard-only request. Older daemons reject this instead of partially assigning.
+    // Atomic assignment and launch. Older daemons reject this instead of partially assigning.
     #[command(skip)]
     Launch {
         assignment: Assignment,
@@ -364,6 +381,15 @@ async fn run() -> Result<()> {
         return daemon::serve(&home, limits).await;
     }
     ensure!(!actor.trim().is_empty(), "missing participant label");
+    if let Command::Run {
+        repo,
+        role,
+        title,
+        spec,
+    } = command
+    {
+        command = config::launch(repo, role, title, spec).await?;
+    }
     match &mut command {
         Command::Assign(Assignment {
             spec: Some(path), ..
@@ -393,13 +419,19 @@ async fn run() -> Result<()> {
     }
     if let Some(key) = request_id {
         ensure!(
-            matches!(command, Command::Assign(_) | Command::Dispatch { .. }),
-            "--request-id requires assign or dispatch"
+            matches!(
+                command,
+                Command::Assign(_) | Command::Dispatch { .. } | Command::Launch { .. }
+            ),
+            "--request-id requires assign, run or dispatch"
         );
         command = Command::Once {
             key,
             command: Box::new(command),
         };
+    }
+    if let Command::Init { repo } = command {
+        return config::init(&repo).await;
     }
     if let Command::Doctor { repo } = command {
         return profile::doctor(&home, &actor, &repo, json || !io::stdout().is_terminal()).await;
