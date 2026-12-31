@@ -5,7 +5,7 @@ mod store;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, io, path::PathBuf, process::ExitCode};
 
 const MAX_BODY: usize = 256 * 1024;
 
@@ -28,12 +28,20 @@ struct Request {
     command: Command,
 }
 
-fn read_markdown(path: &str) -> Result<String, String> {
-    let body = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    if body.len() > MAX_BODY {
-        return Err("document exceeds 256 KiB".into());
-    }
-    Ok(body)
+fn read_markdown(option: &str, path: &mut String) -> Result<()> {
+    let text = fs::read_to_string(&*path).map_err(|e| {
+        let reason = match e.kind() {
+            io::ErrorKind::NotFound => "file not found",
+            io::ErrorKind::IsADirectory => "expected a file",
+            io::ErrorKind::InvalidData => "expected UTF-8 text",
+            io::ErrorKind::PermissionDenied => "permission denied",
+            _ => return anyhow::anyhow!("{option} '{path}': {e}"),
+        };
+        anyhow::anyhow!("{option} '{path}': {reason}")
+    })?;
+    ensure!(text.len() <= MAX_BODY, "{option} '{path}' exceeds 256 KiB");
+    *path = text;
+    Ok(())
 }
 
 #[derive(Subcommand, Serialize, Deserialize)]
@@ -46,7 +54,7 @@ enum Command {
         project: String,
         worker: String,
         title: String,
-        #[arg(long,value_parser=read_markdown,value_name="FILE")]
+        #[arg(long, value_name = "FILE")]
         spec: Option<String>,
     },
     /// Run an assigned task in a new OpenCode session and Git worktree
@@ -72,7 +80,7 @@ enum Command {
     Submit {
         task: i64,
         summary: String,
-        #[arg(long,value_parser=read_markdown,value_name="FILE")]
+        #[arg(long, value_name = "FILE")]
         report: Option<String>,
     },
     /// Return a submission to its worker
@@ -97,7 +105,20 @@ enum Command {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!(
+                "error: {}",
+                format!("{err:#}").lines().next().unwrap_or("unknown error")
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
     let Cli {
         home,
         actor,
@@ -110,10 +131,31 @@ async fn main() -> Result<()> {
         return daemon::serve(&home).await;
     }
     ensure!(!actor.trim().is_empty(), "missing participant label");
-    if let Command::Dispatch { repo, base, .. } = &mut command {
-        *repo = PathBuf::from(opencode::git(repo, &["rev-parse", "--show-toplevel"]).await?)
-            .canonicalize()?;
-        *base = opencode::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    match &mut command {
+        Command::Assign {
+            spec: Some(path), ..
+        } => read_markdown("--spec", path)?,
+        Command::Submit {
+            report: Some(path), ..
+        } => read_markdown("--report", path)?,
+        Command::Dispatch { repo, base, .. } => {
+            let metadata = repo.metadata().map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound => anyhow::anyhow!(
+                    "--repo '{}' does not exist. Check the path.",
+                    repo.display()
+                ),
+                _ => anyhow::anyhow!("cannot access --repo '{}': {e}", repo.display()),
+            })?;
+            ensure!(
+                metadata.is_dir(),
+                "--repo '{}' must be a directory.",
+                repo.display()
+            );
+            *repo = PathBuf::from(opencode::git(repo, &["rev-parse", "--show-toplevel"]).await?)
+                .canonicalize()?;
+            *base = opencode::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+        }
+        _ => {}
     }
     let reply = daemon::call(&home, Request { actor, command }).await?;
     println!("{}", serde_json::to_string_pretty(&reply)?);

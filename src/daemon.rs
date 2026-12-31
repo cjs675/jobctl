@@ -46,7 +46,15 @@ async fn send(stream: &mut UnixStream, data: Vec<u8>) -> Result<()> {
 pub async fn call(home: &Path, request: Request) -> Result<Value> {
     let mut stream = UnixStream::connect(home.join("jobctl.sock"))
         .await
-        .context("cannot reach jobctl, start 'jobctl serve' with the same JOBCTL_HOME")?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+                anyhow::anyhow!(
+                    "daemon unavailable in '{}'. Run `jobctl serve` with the same JOBCTL_HOME.",
+                    home.display()
+                )
+            }
+            _ => anyhow::anyhow!("cannot connect to '{}' ({e})", home.display()),
+        })?;
     let wait = match request.command {
         Command::Inbox { wait } => wait,
         _ => 0,
@@ -56,7 +64,8 @@ pub async fn call(home: &Path, request: Request) -> Result<Value> {
         IO_TIMEOUT + Duration::from_secs(wait),
         receive(&mut stream, 8 * 1024 * 1024),
     )
-    .await??;
+    .await
+    .context("daemon response timed out. Check `jobctl board` before retrying.")??;
     serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)
 }
 

@@ -371,3 +371,65 @@ fn restart_watches_without_resending() {
     );
     assert_eq!(run(h, &["inbox"])[0]["kind"], "submitted");
 }
+
+fn failure(h: &Path, args: &[&str]) -> String {
+    let output = cli(h).current_dir(h).args(args).output().unwrap();
+    assert!(!output.status.success(), "{args:?} unexpectedly succeeded");
+    assert!(output.stdout.is_empty(), "errors belong on stderr");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.starts_with("error: "), "{error}");
+    assert!(
+        !error.contains("os error") && !error.contains("Query returned"),
+        "{error}"
+    );
+    error
+}
+
+#[test]
+fn cli_errors_identify_the_bad_input() {
+    let dir = home();
+    let h = dir.path();
+    let dispatch = |path: &str| failure(h, &["dispatch", "1", "--repo", path]);
+    let missing = dispatch("ligther");
+    assert!(missing.contains("ligther") && missing.contains("--repo"));
+    std::fs::write(h.join("notes"), "").unwrap();
+    assert!(dispatch("notes").contains("directory"));
+    assert!(dispatch(".").contains("Git"));
+    assert!(failure(h, &["board"]).contains("jobctl serve"));
+    let spec = failure(
+        h,
+        &["assign", "proj", "agent", "demo", "--spec", "missing.md"],
+    );
+    assert!(spec.contains("missing.md") && spec.contains("--spec"));
+    let report = failure(h, &["submit", "1", "done", "--report", "missing.md"]);
+    assert!(report.contains("missing.md") && report.contains("--report"));
+}
+
+#[test]
+fn dispatch_errors_offer_recovery_without_changing_tasks() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    let missing = failure(h, &["dispatch", "42", "--repo", "repo"]);
+    assert!(missing.contains("42") && missing.contains("jobctl board"));
+    run(h, &["assign", "demo", "worker", "test"]);
+    let denied = failure(h, &["--as", "other", "dispatch", "1", "--repo", "repo"]);
+    assert!(denied.contains("codex") && denied.contains("1"));
+    run(h, &["--as", "worker", "start", "1"]);
+    run(h, &["--as", "worker", "submit", "1", "done"]);
+    let err = failure(h, &["dispatch", "1", "--repo", "repo"]);
+    assert!(
+        err.contains("task 1")
+            && err.contains("submitted")
+            && err.contains("assigned")
+            && err.contains("jobctl board"),
+        "{err}"
+    );
+    let wrong = failure(h, &["--as", "worker", "start", "1"]);
+    assert!(wrong.contains("task 1") && wrong.contains("submitted"));
+    assert!(failure(h, &["ack", "73"]).contains("event 73"));
+    assert_eq!(run(h, &["runs"]), serde_json::json!([]));
+    assert_eq!(run(h, &["history", "1"]).as_array().unwrap().len(), 3);
+}

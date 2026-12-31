@@ -1,6 +1,6 @@
 use crate::{Command, MAX_BODY, Request};
 use anyhow::{Context, Result, bail, ensure};
-use rusqlite::{Connection, Params, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -61,13 +61,13 @@ impl Store {
                     "SELECT id AS event_id,task_id,kind,sender,recipient,body,created_at
                      FROM events WHERE id=?",
                 )?;
-                stmt.query_row([event], row_json).context("event not found")
+                stmt.query_row([event], row_json).optional()?.with_context(||format!("event {event} not found. Check `jobctl inbox`."))
             }
             Ack { event } => {
                 let recipient: String = db.query_row(
                     "SELECT recipient FROM events WHERE id=?", [event], |r| r.get(0),
-                ).context("event not found")?;
-                ensure!(actor == &recipient, "only the recipient may acknowledge this event");
+                ).optional()?.with_context(||format!("event {event} not found. Check `jobctl inbox`."))?;
+                ensure!(actor == &recipient, "event {event} belongs to {recipient}. Check `jobctl --as {recipient} inbox`.");
                 db.execute("INSERT OR IGNORE INTO receipts VALUES(?)", [event])?;
                 Ok(json!({"acknowledged":event}))
             }
@@ -217,16 +217,26 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .context("task not found")?;
+            .optional()?
+            .with_context(|| format!("task {id} not found. Check `jobctl board`."))?;
         let (expected, recipient) = if by_worker {
             (worker, lead)
         } else {
             (lead, worker)
         };
-        ensure!(actor == expected, "expected participant {expected}");
-        ensure!(current == from, "task is {current}, expected {from}");
+        ensure!(
+            actor == expected,
+            "task {id} requires participant {expected}. Check --as."
+        );
+        ensure!(
+            current == from,
+            "task {id} is {current}. This action requires state {from}. See `jobctl history {id}`."
+        );
         let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE task_id=? AND phase IN ('queued','preparing','watching'))",[id],|r|r.get(0))?;
-        ensure!(!active, "OpenCode owns this running task");
+        ensure!(
+            !active,
+            "OpenCode is handling task {id}. Check `jobctl runs {id}`."
+        );
         tx.execute("UPDATE tasks SET state=? WHERE id=?", params![to, id])?;
         (id, kind, to, recipient, body)
     };

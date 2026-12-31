@@ -6,13 +6,27 @@ pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
     let out = timeout(
         Duration::from_secs(60),
         Command::new("git")
+            .env("LC_ALL", "C")
             .current_dir(repo)
             .args(args)
             .kill_on_drop(true)
             .output(),
     )
     .await
-    .context("git timed out")??;
+    .context("Git timed out")?
+    .with_context(|| format!("cannot run Git in '{}'", repo.display()))?;
+    if !out.status.success() && args[0] == "rev-parse" {
+        let detail = String::from_utf8_lossy(&out.stderr);
+        if detail.contains("not a git repository") {
+            anyhow::bail!("--repo '{}' is outside a Git repository.", repo.display());
+        }
+        if args.contains(&"--verify") && detail.contains("Needed a single revision") {
+            anyhow::bail!(
+                "--repo '{}' has no valid HEAD. Check its commits.",
+                repo.display()
+            );
+        }
+    }
     ensure!(
         out.status.success(),
         "git {} failed: {}",
@@ -23,7 +37,7 @@ pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
 }
 
 use crate::{Command as Action, Request, store::Store};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -65,9 +79,16 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
             [task],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
-        .context("task not found")?;
-    ensure!(req.actor == lead, "only the lead can dispatch");
-    ensure!(state == "assigned", "task is {state}, expected assigned");
+        .optional()?
+        .with_context(|| format!("task {task} not found. Check `jobctl board`."))?;
+    ensure!(
+        req.actor == lead,
+        "only {lead} can dispatch task {task}. Check --as."
+    );
+    ensure!(
+        state == "assigned",
+        "task {task} is {state}. Pick an assigned task from `jobctl board`."
+    );
     ensure!(
         repo.is_absolute()
             && matches!(base.len(), 40 | 64)
@@ -214,7 +235,9 @@ impl Run {
         let change = match self.execute(&tx).await {
             Ok(change) => change,
             Err(e) => Progress::Failed(format!(
-                "OpenCode: {e:#}. Check the session and worktree before retrying."
+                "OpenCode: {}. Check `jobctl runs {}` before retrying.",
+                e.to_string().lines().next().unwrap_or("worker failed"),
+                self.task
             )),
         };
         if let Err(e) = self.record(&tx, change).await {
@@ -331,7 +354,7 @@ impl Run {
             .context("could not launch opencode api")?;
         ensure!(
             out.status.success(),
-            "opencode api {path} exited with {}",
+            "opencode api {path} failed ({})",
             out.status
         );
         let mut response: Value =
