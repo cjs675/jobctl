@@ -1,0 +1,111 @@
+name: Container image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghcr-stable
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/cjs675/jobctl
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'cjs675/jobctl' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'release' && !github.event.release.prerelease))
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      version: ${{ steps.select.outputs.version }}
+    steps:
+      - id: select
+        name: Select the latest published stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release view --json tagName --jq '.tagName')
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: release
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.release.outputs.version }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          pkg="jobctl_${VERSION}-1_${ARCH}.deb"
+          gh release download "$TAG" --pattern "$pkg" --pattern SHA256SUMS --dir dist
+          cd dist
+          sha256sum --check --ignore-missing SHA256SUMS
+          mv "$pkg" jobctl.deb
+      - name: Build and test on the target architecture
+        run: |
+          docker build --provenance=false -f packaging/container/Dockerfile \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.ref.name=$TAG" \
+            -t "$IMAGE:$VERSION-$ARCH" dist
+          bash packaging/container/test.sh "$IMAGE:$VERSION-$ARCH" "$VERSION"
+      - name: Push tested image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION-$ARCH"
+
+  publish:
+    needs: [release, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Publish and verify multi-platform tags
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          test "$(gh release view --json tagName --jq '.tagName')" = "v$VERSION"
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          for tag in "$VERSION" latest; do
+            docker buildx imagetools inspect "$IMAGE:$tag"
+            docker buildx imagetools inspect --raw "$IMAGE:$tag" | jq -e \
+              '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]'
+          done
+          docker pull "$IMAGE:$VERSION"
+          test "$(docker run --rm "$IMAGE:$VERSION" --version)" = "jobctl $VERSION"
