@@ -1,0 +1,43 @@
+---
+title: "Coordinate coding agents with jobctl"
+sidebarTitle: "Overview"
+description: "Give each worker a task, follow its progress and keep a searchable record of the decisions."
+---
+
+One lead can manage several workers from a terminal. Each task belongs to one project and has one worker. You can hand a task to an existing agent session or let jobctl start a worker in a new Git worktree.
+
+<CardGroup cols={2}>
+  <Card title="Try a manual handoff" icon="terminal" href="/quickstart">
+    Play both roles locally. No provider account or model credits required.
+  </Card>
+  <Card title="Launch a worktree" icon="code-branch" href="/worktrees">
+    Give two workers separate branches at the same commit.
+  </Card>
+  <Card title="Use the dashboard" icon="table-columns" href="/dashboard">
+    Launch, filter and review tasks without leaving the terminal.
+  </Card>
+  <Card title="Choose a worker" icon="sliders" href="/workers">
+    Compare the eight backends and their model options.
+  </Card>
+</CardGroup>
+
+## Follow a task
+
+```mermaid
+stateDiagram-v2
+    [*] --> assigned: assign
+    assigned --> running: start or dispatch
+    running --> blocked: question or failure
+    blocked --> running: answer
+    running --> submitted: submit
+    submitted --> running: revise
+    submitted --> approved: approve
+```
+
+**Approval records your decision.** You still choose which commits to integrate and when to remove the worktree.
+
+## Where the history lives
+
+The local daemon accepts requests over a private Unix socket. A single store actor writes each state change, event and full-text index update in one SQLite transaction. Waiting inboxes check for new events after the commit. History and read receipts survive restarts.
+
+The default directory is `~/.jobctl`. Set `JOBCTL_HOME` in every participating terminal to use a separate store. Anyone with socket access can act as any label, read all projects and start local work. Use trusted participants and keep credentials out of messages and attachments. The database stores text in plaintext.

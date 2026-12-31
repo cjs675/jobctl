@@ -4,6 +4,16 @@
 
 Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in isolated Git worktrees through OpenCode, Antigravity CLI (agy), Codex CLI, Claude Code, Hermes Agent, Amp, Pi or Oh My Pi.
 
+## Documentation
+
+Start with [your first handoff](docs/quickstart.md) to try the full workflow in a temporary store without model credits.
+
+| Manage work | Reference |
+| --- | --- |
+| [Terminal dashboard](docs/dashboard.md) | [Worker backends and models](docs/workers.md) |
+| [Parallel worktrees](docs/worktrees.md) | [CLI commands](docs/cli.md) |
+| [Review and integrate](docs/review.md) | [Troubleshooting](docs/troubleshooting.md) |
+
 ## Start the daemon
 
 Build with recent stable Rust on macOS or Linux. SQLite and FTS5 are bundled. For automatic dispatch, install and sign in to the chosen worker CLI on the daemon’s PATH. The manual workflow needs no model credentials.
@@ -35,43 +45,7 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 
 One-shot commands like `jobctl board` print compact summaries in a terminal. Pipe stdout or add `--json` for structured output. Without a subcommand, redirected output defaults to the board. Runtime errors go to stderr and return a nonzero exit code.
 
-### Launch from the Board
-
-Press **n**, type a title and press **Enter** to review. By default, jobctl uses the current Git repository, the repository directory name as the project, OpenCode with its configured model and the worker label `opencode-worker`.
-
-- Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → to cycle through the eight worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
-- Set a repository path to target another checkout. Optionally enter a model or attach a Markdown spec. Relative paths start in the directory where you opened the dashboard. Ctrl+U clears the focused field.
-- Press **d** on an existing assigned task to choose its repository, backend and model. Its original assignment and spec stay intact.
-- Review the repository root and base commit. **y** queues the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.
-- The Board selects the queued task. Press **3** for the worktree path and branch. The daemon records a new assignment and its queue entry together. A worker failure after queueing leaves the task blocked for review.
-
-### Answer and review from the dashboard
-
-Select the latest question or submission on **Board** or **Inbox** and press **Enter**. Read the worker’s report and verify any changes in its worktree before approving.
-
-- **Answer** sends a decision to the worker. For a failed run, an answer hands the task back to the worker label for manual follow-up.
-- **Request changes** opens by default on submissions. Press **Tab** to switch to **Approve**. Each action keeps a separate draft while the dialog is open.
-- Type or paste a message. **Ctrl+N** inserts a line break and **Ctrl+U** clears the draft. Press **Enter** to check the message, then **y** to send. **Esc** returns to editing or cancels from the editor.
-- A successful response marks just that event read. If another participant advances the task, the daemon rejects the outdated response and leaves the draft open. Check the latest event before responding again.
-
-Answers and revision requests on active worker sessions can consume model credits. Approval records the decision without starting a turn, merging changes or removing the worktree. Restart an older daemon with the rebuilt `jobctl serve` before using these actions.
-
-### Themes
-
-Press **t** to preview colors on the live dashboard. Use ↑ / ↓ or Tab to browse, or type part of a theme name. A check mark shows the saved choice. Enter saves the preview and Esc cancels it.
-
-The default is Mint. Choose **Terminal** to follow the ANSI palette in Rex or another terminal. The other presets are Tokyo Night, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark, Solarized Light and GitHub Light.
-
-You can also list or set themes without starting the daemon.
-
-```sh
-jobctl theme
-jobctl theme tokyo-night
-jobctl theme "GitHub Light"
-jobctl theme terminal
-```
-
-The preference lives in `$JOBCTL_HOME/theme` (default `~/.jobctl/theme`). It applies to new dashboard sessions and terminal command accents. The picker updates the current session immediately. JSON output stays unchanged.
+Review the repository and base commit before confirming a launch with **y**. Dispatch, answers and revisions can consume model credits. The [dashboard guide](docs/dashboard.md) covers the launch form, review shortcuts and themes.
 
 ## Dispatch to a worker
 
@@ -94,39 +68,7 @@ jobctl history 1
 
 Omit `--spec` to send just the title. A specification is copied into the assignment. Only the lead can dispatch an assigned task. Each dispatch pins the selected repository’s HEAD and creates a sibling worktree and unique `exp/jobctl-*` branch. Uncommitted edits stay in the original checkout.
 
-| Backend | Interface | Model selection |
-| --- | --- | --- |
-| `opencode` | OpenCode 2.7 session API | `--model provider/model` |
-| `codex` | Codex CLI `exec` and `exec resume` with workspace-write sandbox | `--model` followed by a Codex model ID |
-| `agy` | Antigravity CLI with streaming JSON, `--sandbox` and `--mode accept-edits` | `--model` followed by a name from `agy models` |
-| `claude` | [Claude Code](https://code.claude.com/docs/en/cli-reference) in print mode with `acceptEdits` | `--model` followed by a Claude alias or ID |
-| `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/_parser.py) with `chat --query-file - --format stream-json --in DIR` | `--model` followed by a model for your configured provider |
-| `amp` | [Amp](https://ampcode.com/news/streaming-json) in execute mode with a private thread and local executor | `--model` selects an **agent mode**, such as `medium`. See `amp --help` for choices. |
-| `pi` | [Pi coding agent](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/json.md) in JSON mode | `--model provider/model` or a Pi model pattern |
-| `omp` | [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md) in JSON mode | `--model provider/model` or a configured OMP role |
-
-Omit `--model` to use the CLI’s configured default. Each CLI manages its own credentials. jobctl never adds flags to skip permissions. In noninteractive sessions, commands requiring approval can fail. Inspect the worktree for uncommitted edits even after a successful reply.
-
-For example, use the task ID returned by each assignment.
-
-```sh
-jobctl assign lighter worker-d "Review wallet validation"
-jobctl dispatch 4 --repo ../lighter --backend claude
-jobctl assign lighter worker-e "Trace the login flow"
-jobctl dispatch 5 --repo ../lighter --backend hermes
-jobctl assign lighter worker-f "Check the test fixtures"
-jobctl dispatch 6 --repo ../lighter --backend amp --model medium
-jobctl assign lighter worker-g "Audit the cache tests"
-jobctl dispatch 7 --repo ../lighter --backend pi
-jobctl assign lighter worker-h "Review retry logic"
-jobctl dispatch 8 --repo ../lighter --backend omp
-```
-
-Run `claude --help`, `hermes chat --help` or `amp --help` in the daemon’s environment before first use. Older Hermes builds may lack the required streaming or worktree flags. Amp modes can change the model, tools and prompt together. The mode is set when the thread is created. Amp stores thread history with its service even when the executor is local.
-
-For Pi and Oh My Pi, install the corresponding CLI on the daemon’s PATH and configure a provider in that CLI. Tested with Pi 1.12.0 and OMP 19.9.1. jobctl checks the reported worktree and session ID, waits for Pi’s `agent_settled` or OMP’s terminal `agent_end`, and extracts text from the final assistant message. Keep the saved session available for `answer` and `revise`.
-
-A Git worktree separates edits but does not restrict tool access. Review the worker’s permissions before dispatching. [Pi can run commands with the daemon user’s permissions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md).
+See [worker backends](docs/workers.md) for all eight integrations, permission settings and `--model` formats. Each CLI manages its own credentials. Omit `--model` to use its configured default.
 
 ### Review and recovery
 
@@ -186,3 +128,16 @@ cargo test --locked
 ```
 
 Tests use temporary Unix sockets and Git worktrees with offline Python 3 fixtures in place of all eight worker CLIs. They need no external model.
+
+### Documentation checks
+
+The [Docs workflow](https://github.com/cjs675/jobctl/actions/workflows/docs.yml) validates the Mintlify build and internal links when the docs or their workflow change. Both workflows support manual runs. To check or preview locally with Node.js 24, run these commands from the repository root.
+
+```sh
+cd docs
+npx --yes mint@4.3.206 validate --no-telemetry
+npx --yes mint@4.3.206 broken-links --no-telemetry
+npx --yes mint@4.3.206 dev
+```
+
+Edit the sidebar in [docs.json](docs/docs.json). Keep unpublished proposals in [the ignore list](docs/.mintignore). CI only checks the site. To publish through Mintlify, connect this repository and select `main` with the docs directory set to `/docs`.

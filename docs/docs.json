@@ -1,0 +1,22 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "jobctl",
+  "colors": {
+    "primary": "#087F64",
+    "light": "#52DEB5",
+    "dark": "#05634D"
+  },
+  "navigation": {
+    "groups": [
+      { "group": "Get started", "pages": ["index", "quickstart"] },
+      { "group": "Manage work", "pages": ["dashboard", "worktrees", "review"] },
+      { "group": "Reference", "pages": ["workers", "cli", "troubleshooting"] }
+    ]
+  },
+  "navbar": {
+    "links": [
+      { "label": "GitHub", "href": "https://github.com/cjs675/jobctl" }
+    ]
+  }
+}
