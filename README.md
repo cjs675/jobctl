@@ -1,5 +1,7 @@
 # jobctl
 
+[![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
+
 Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in isolated Git worktrees through OpenCode, Antigravity CLI (agy), Codex CLI, Claude Code, Hermes Agent, Amp, Pi or Oh My Pi.
 
 ## Start the daemon
@@ -174,9 +176,12 @@ Use only trusted participants and repositories. Anyone with socket access can ch
 
 ## Development
 
+[Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) checks code changes on pushes and pull requests to `main`. GitHub-hosted runners build, lint and test on Linux x64, Linux ARM64 and macOS ARM64. The Linux x64 job also checks formatting. You can rerun the workflow manually from Actions.
+
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
 cargo test --locked
 ```
 
