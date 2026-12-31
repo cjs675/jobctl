@@ -3,7 +3,7 @@ title: "Parallel worktrees"
 description: "Send independent tasks to two workers from the same checkout."
 ---
 
-Start the daemon with your chosen worker CLIs installed and authenticated. Dispatch, answers and revisions can spend model credits. Use a trusted repository. A worktree isolates files while the worker retains the permissions of its CLI.
+Start the daemon with your chosen worker CLIs installed and authenticated. Dispatch, answers and revisions can spend model credits. Use a trusted repository. A worktree isolates files while the worker retains the permissions of its CLI. jobctl asks workers to commit locally and avoid pushes and merges. Review their changes before integrating.
 
 ## Choose the starting commit
 

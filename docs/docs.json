@@ -11,7 +11,7 @@
     "groups": [
       { "group": "Get started", "pages": ["index", "quickstart"] },
       { "group": "Manage work", "pages": ["dashboard", "worktrees", "review"] },
-      { "group": "Reference", "pages": ["workers", "cli", "troubleshooting"] }
+      { "group": "Reference", "pages": ["workers", "cli", "troubleshooting", "development"] }
     ]
   },
   "navbar": {
