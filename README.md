@@ -4,7 +4,11 @@
 
 Local, model-agnostic development orchestration. One lead can assign work to several agents, answer questions, review submissions and search their history. Agents can use the CLI directly or run in isolated Git worktrees through OpenCode, Antigravity CLI (agy), Codex CLI, Claude Code, Hermes Agent, Amp, Pi or Oh My Pi.
 
+![The jobctl dashboard showing a worker report, event history and the animated Runs view](docs/images/dashboard.gif)
+
 ## Documentation
+
+[Read the hosted guides](https://docs.jobctl.systems) or browse the source below.
 
 Start with [your first handoff](docs/quickstart.md) to try the full workflow in a temporary store without model credits.
 
@@ -27,7 +31,7 @@ In another terminal in this checkout, run `export PATH="$PWD/target/debug:$PATH"
 
 ## Terminal dashboard
 
-With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes.
+With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes. The ribbon speeds up when tasks are running on the Board or workers are active in Runs. Press **v** to pause motion or launch with `JOBCTL_NO_MOTION=1 jobctl ui`.
 
 | Key | Action |
 | --- | --- |
@@ -40,6 +44,7 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
 | PgUp / PgDn, Home | Scroll the preview or return to its start |
 | `t` | Open the theme picker |
+| `v` | Pause or resume motion across tabs for this session |
 | `a` | Acknowledge the selected inbox event. Previewing it leaves it unread. |
 | `r`, `q` | Refresh or quit |
 

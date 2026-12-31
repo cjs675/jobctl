@@ -1,4 +1,6 @@
+mod chrome;
 mod launch;
+mod motion;
 mod picker;
 mod respond;
 use crate::theme::Theme;
@@ -67,6 +69,7 @@ fn edit(value: &mut String, cursor: &mut usize, key: KeyEvent, limit: usize) -> 
 #[derive(Default)]
 struct App {
     theme: Theme,
+    paused: bool,
     picker: Option<Picker>,
     launcher: Option<Launcher>,
     response: Option<Response>,
@@ -126,6 +129,7 @@ impl App {
     fn switch(&mut self, tab: usize) {
         *self = Self {
             theme: self.theme,
+            paused: self.paused,
             tab,
             ..Self::default()
         };
@@ -261,6 +265,10 @@ impl App {
                 }
                 return Ok(true);
             }
+            Char('v') => {
+                self.paused = !self.paused;
+                return Ok(true);
+            }
             Char('t') => {
                 self.picker = Some(Picker::new(self.theme));
                 return Ok(true);
@@ -354,17 +362,37 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
     let client = Client { home, actor };
     let mut app = App {
         theme: Theme::load(home),
+        paused: std::env::var_os("JOBCTL_NO_MOTION").is_some(),
         ..App::default()
     };
     app.refresh(&client).await?;
     let mut terminal = ratatui::try_init()?;
     let result = async {
-        crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)?;
-        let mut refresh = Instant::now() + Duration::from_secs(2);
+        crossterm::execute!(
+            std::io::stdout(),
+            event::EnableBracketedPaste,
+            event::EnableFocusChange
+        )?;
+        let mut previous = Instant::now();
+        let mut screen = motion::Screen::default();
+        let mut focused = true;
+        let mut refresh = previous + Duration::from_secs(2);
         loop {
-            terminal.draw(|frame| app.draw(frame, &client.actor))?;
-            if event::poll(refresh.saturating_duration_since(Instant::now()))? {
+            let now = Instant::now();
+            if focused {
+                screen.advance(now.duration_since(previous));
+            }
+            previous = now;
+            terminal.draw(|frame| screen.render(frame, &mut app, &client.actor))?;
+            let wake = screen
+                .interval()
+                .filter(|_| focused)
+                .map_or(refresh, |interval| refresh.min(now + interval));
+            if event::poll(wake.saturating_duration_since(Instant::now()))? {
+                screen.invalidate();
                 match event::read()? {
+                    Event::FocusLost => focused = false,
+                    Event::FocusGained => focused = true,
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         let size = terminal.size()?;
                         if size.width < 42 || size.height < 13 {
@@ -392,6 +420,7 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
                 }
             }
             if Instant::now() >= refresh {
+                screen.invalidate();
                 app.notice = None;
                 app.refresh(&client).await?;
                 refresh = Instant::now() + Duration::from_secs(2);
@@ -400,7 +429,11 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
         Ok(())
     }
     .await;
-    let _ = crossterm::execute!(std::io::stdout(), event::DisableBracketedPaste);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        event::DisableFocusChange,
+        event::DisableBracketedPaste
+    );
     ratatui::restore();
     result
 }
@@ -423,7 +456,15 @@ fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
     ListItem::new(vec![
         Line::from(vec![format!("{id}  ").fg(theme.muted), title.bold()]),
         Line::from(vec![
-            "● ".fg(color),
+            match status.as_str() {
+                "approved" => "✓ ",
+                "submitted" => "◆ ",
+                "blocked" | "question" => "? ",
+                "failed" => "× ",
+                "assigned" => "○ ",
+                _ => "● ",
+            }
+            .fg(color),
             status.fg(color),
             format!("  {detail}").fg(theme.muted),
         ]),
@@ -448,13 +489,13 @@ impl App {
             return None;
         }
         match self.event["kind"].as_str()? {
-            "submitted" => Some("Enter review"),
-            "question" | "failed" => Some("Enter answer"),
+            "submitted" => Some("review"),
+            "question" | "failed" => Some("answer"),
             _ => None,
         }
     }
 
-    fn draw(&mut self, f: &mut Frame, actor: &str) {
+    fn draw(&mut self, f: &mut Frame, actor: &str, phase: f32) -> Option<motion::Ribbon> {
         let theme = self
             .picker
             .as_ref()
@@ -467,40 +508,71 @@ impl App {
                 Paragraph::new("Resize to 42×13 or larger · q quits").fg(theme.muted),
                 area,
             );
-            return;
+            return None;
         }
         let wide = area.width >= 94;
-        let [head, _, body, foot] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
+        let expanded = self.expanded(area);
+        let [head, body, foot] = Layout::vertical([
+            Constraint::Length(if expanded { 5 } else { 2 }),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
         .areas(area);
-        let mut header = vec![Span::styled(" jobctl ", theme.badge()), " ".into()];
-        for (i, tab) in TABS.iter().enumerate() {
-            let badge = match (i, self.unread) {
-                (1, 50..) => " 50+".to_owned(),
-                (1, n) if n > 0 => format!(" {n}"),
-                _ => String::new(),
-            };
-            let name = Span::raw(format!(" {} {tab}{badge} ", i + 1));
-            header.push(if i == self.tab {
-                name.style(theme.active_tab())
-            } else {
-                name.fg(theme.muted)
-            });
+        let mut ribbon = self.header(f, head, theme, actor, body);
+        if !self.empty() {
+            self.panes(f, body, theme, wide, &mut ribbon);
         }
-        f.render_widget(Line::from(header), head);
-        if head.width >= 64 {
-            let actor_area = Rect::new(head.x + 44, head.y, head.width - 44, 1);
-            f.render_widget(
-                Line::from(format!("● {} ", clean(actor)))
-                    .fg(theme.accent)
-                    .right_aligned(),
-                actor_area,
-            );
+        let animate = !self.paused
+            && self.notice.is_none()
+            && !self.editing
+            && self.picker.is_none()
+            && self.launcher.is_none()
+            && self.response.is_none();
+        if !animate {
+            ribbon.paint(f.buffer_mut(), phase);
         }
+        let help = if let Some(notice) = &self.notice {
+            notice.clone()
+        } else if let Some(form) = &self.response {
+            form.help().to_string()
+        } else if self.launcher.as_ref().is_some_and(Launcher::reviewing) {
+            "Only committed files enter the worktree".to_string()
+        } else if self.launcher.is_some() {
+            "↑↓ field   ←→ edit / choose   Ctrl+U clear".to_string()
+        } else if let Some(picker) = &self.picker {
+            picker
+                .preview()
+                .map(|t| format!("Preview  ·  {}", t.name))
+                .unwrap_or_default()
+        } else if self.editing {
+            "Type to filter   Enter apply   Esc clear".to_string()
+        } else {
+            self.shortcuts(f, foot, actor, theme);
+            String::new()
+        };
+        if !help.is_empty() {
+            f.render_widget(Line::from(help).fg(theme.muted).centered(), foot);
+        }
+        if let Some(picker) = &self.picker {
+            picker.draw(f, self.theme);
+        }
+        if let Some(form) = &mut self.launcher {
+            form.draw(f, theme);
+        }
+        if let Some(form) = &mut self.response {
+            form.draw(f, theme);
+        }
+        animate.then_some(ribbon)
+    }
+
+    fn panes(
+        &mut self,
+        f: &mut Frame,
+        body: Rect,
+        theme: Theme,
+        wide: bool,
+        ribbon: &mut motion::Ribbon,
+    ) {
         let [left, right] = if wide {
             Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(body)
         } else {
@@ -521,104 +593,57 @@ impl App {
         } else {
             String::new()
         };
-        let border = panel(format!("{label}  {count}{filter}"), theme);
+        let border = panel(format!("{label}  {count}{filter}"), theme)
+            .border_style(Style::new().fg(theme.accent));
+        let inner = border.inner(left);
         if self.rows.is_empty() {
-            let msg = if !self.filter.is_empty() {
-                "No matches"
+            let msg = if self.filter.is_empty() {
+                "Nothing to filter"
             } else {
-                ["No tasks yet", "Inbox clear", "No runs yet"][self.tab]
+                "No matches"
             };
             f.render_widget(Paragraph::new(msg).fg(theme.muted).block(border), left);
         } else {
             // Reverse video turns each status foreground into a different background.
-            // For a native palette, accent only the title and the selection marker.
+            // Accent the title and marker, leaving native status colors intact.
             let selected = self.list.selected();
             let items = self.rows.iter().enumerate().map(|(index, row)| {
                 let entry = item(row, self.tab, theme);
-                if theme.selection == Color::Reset && selected == Some(index) {
+                if selected == Some(index) {
                     entry.fg(theme.accent)
                 } else {
                     entry
                 }
             });
-            let list = List::new(items)
-                .block(border)
-                .highlight_style(Style::new().bg(theme.selection))
-                .highlight_symbol("▌ ");
+            let list = List::new(items).block(border).highlight_symbol("▌ ");
             f.render_stateful_widget(list, left, &mut self.list);
+            // Each item spans title, metadata and a spacer. Ratatui adjusts the offset on render.
+            for (i, row) in self
+                .rows
+                .iter()
+                .skip(self.list.offset())
+                .take(inner.height as usize / 3)
+                .enumerate()
+            {
+                let y = inner.y + i as u16 * 3;
+                if Some(self.list.offset() + i) == selected {
+                    // Keep the spacer between tasks clear, including on native terminal palettes.
+                    f.buffer_mut().set_style(
+                        Rect::new(inner.x, y, inner.width, 2),
+                        Style::new().bg(theme.selection),
+                    );
+                }
+                if self.is_active(row) {
+                    ribbon.workers.push(Position::new(inner.x + 2, y + 1));
+                }
+            }
         }
         self.detail(f, right, theme);
-        let extra = if self.tab == 1 {
-            "a acknowledge"
-        } else {
-            "r refresh"
-        };
-        let help = if let Some(notice) = &self.notice {
-            notice.clone()
-        } else if let Some(form) = &self.response {
-            form.help().to_string()
-        } else if self.launcher.as_ref().is_some_and(Launcher::reviewing) {
-            "Only committed files enter the worktree".to_string()
-        } else if self.launcher.is_some() {
-            "↑↓ field   ←→ edit / choose   Ctrl+U clear".to_string()
-        } else if let Some(picker) = &self.picker {
-            picker
-                .preview()
-                .map(|t| format!("Preview  ·  {}", t.name))
-                .unwrap_or_default()
-        } else if self.editing {
-            "Type to filter   Enter apply   Esc clear".to_string()
-        } else if let Some(action) = self.response_hint(actor) {
-            let other = if self.tab == 0 {
-                "n new  d dispatch"
-            } else {
-                "a acknowledge"
-            };
-            if area.width >= 86 {
-                format!(
-                    "{action}   {other}   Tab switch   ↑↓ move   PgUp/Dn scroll   / find   q quit"
-                )
-            } else {
-                format!("{action}   {other}   q quit")
-            }
-        } else if self.tab == 0 {
-            if area.width >= 105 {
-                "n new task   d dispatch   Tab switch   ↑↓ move   ←→ history   PgUp/Dn scroll   / find   t theme   q quit"
-            } else if area.width >= 62 {
-                "n new   d dispatch   Tab switch   / find   t theme   q quit"
-            } else {
-                "n new  d dispatch  / find  t theme  q quit"
-            }.to_string()
-        } else if area.width < 52 {
-            "↑↓ move   / find   t theme   q quit".to_owned()
-        } else if area.width < 84 {
-            format!("↑↓ move  {extra}  / find  t theme  q quit")
-        } else {
-            format!("Tab switch   ↑↓ move   {extra}   PgUp/Dn scroll   / find   t theme   q quit")
-        };
-        f.render_widget(Line::from(help).fg(theme.muted).centered(), foot);
-        if let Some(picker) = &self.picker {
-            picker.draw(f, self.theme);
-        }
-        if let Some(form) = &mut self.launcher {
-            form.draw(f, theme);
-        }
-        if let Some(form) = &mut self.response {
-            form.draw(f, theme);
-        }
     }
 
     fn detail(&mut self, f: &mut Frame, area: Rect, theme: Theme) {
         let Some(row) = self.current() else {
-            let tip = if !self.filter.is_empty() {
-                "Esc clears the filter."
-            } else {
-                [
-                    "Press n to launch a new task in its own Git worktree.",
-                    "New messages will appear here automatically.",
-                    "Press 1 for Board, then n to create a task or d to dispatch an assignment.",
-                ][self.tab]
-            };
+            let tip = "Esc clears the filter.";
             f.render_widget(
                 Paragraph::new(tip)
                     .wrap(Wrap { trim: false })
@@ -662,7 +687,10 @@ impl App {
                 .unwrap_or_default();
             format!("Task #{}   E{}{position}", e["task_id"], e["event_id"])
         };
-        let border = panel(title, theme);
+        let mut border = panel(title, theme);
+        if let Some(history) = self.timeline(area.width, theme) {
+            border = border.title_bottom(history);
+        }
         let inner = border.inner(area);
         let text = clean(self.event["body"].as_str().unwrap_or_default());
         let options = tui_markdown::Options::new(theme).table_width(inner.width);
@@ -685,7 +713,10 @@ mod tests {
 
     fn screen(app: &mut App, width: u16, height: u16) -> String {
         let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-        term.draw(|f| app.draw(f, "lead")).unwrap();
+        term.draw(|f| {
+            motion::Screen::default().render(f, app, "lead");
+        })
+        .unwrap();
         term.backend()
             .buffer()
             .content()
@@ -721,10 +752,13 @@ mod tests {
                 let mut term = Terminal::new(TestBackend::new(width, 24)).unwrap();
                 for selected in [0, 1] {
                     app.select(selected);
-                    term.draw(|f| app.draw(f, "lead")).unwrap();
+                    term.draw(|f| {
+                        motion::Screen::default().render(f, &mut app, "lead");
+                    })
+                    .unwrap();
                     let buf = term.backend().buffer();
                     for (index, color) in [theme.info, theme.ok].into_iter().enumerate() {
-                        let y = 3 + index as u16 * 3;
+                        let y = 6 + index as u16 * 3;
                         let focused = index == selected;
                         let title_color = if focused { theme.accent } else { theme.fg };
                         assert_eq!(buf[(2, y)].symbol(), if focused { "▌" } else { " " });
@@ -752,7 +786,10 @@ mod tests {
             ..App::default()
         };
         let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        term.draw(|f| app.draw(f, "lead")).unwrap();
+        term.draw(|f| {
+            motion::Screen::default().render(f, &mut app, "lead");
+        })
+        .unwrap();
         let cells = term.backend().buffer().content();
         let mut swatches = cells.iter().filter(|c| c.symbol() == "█").peekable();
         assert!(swatches.peek().is_some());
@@ -949,7 +986,11 @@ for π",
         let preview = app.picker.as_ref().unwrap().preview().unwrap();
         assert_ne!(initial, preview);
         let mut terminal = Terminal::new(TestBackend::new(100, 22)).unwrap();
-        terminal.draw(|f| app.draw(f, "lead")).unwrap();
+        terminal
+            .draw(|f| {
+                motion::Screen::default().render(f, &mut app, "lead");
+            })
+            .unwrap();
         assert_eq!(terminal.backend().buffer()[(0, 1)].bg, preview.bg);
         app.input(&client, key(Esc)).await.unwrap();
         assert!(app.picker.is_none());
@@ -983,5 +1024,126 @@ for π",
             assert!(!text.contains("**") && !text.contains('\u{001b}'));
         }
         assert!(screen(&mut app, 38, 11).contains("Resize"));
+    }
+    fn frame(app: &mut App, screen: &mut motion::Screen, w: u16, h: u16) -> Buffer {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| screen.render(f, app, "lead")).unwrap();
+        term.backend().buffer().clone()
+    }
+
+    #[tokio::test]
+    async fn motion_is_local_and_pause_survives_tab_changes() {
+        let home = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let mut app = App::default();
+        let mut screen = motion::Screen::default();
+        let initial = frame(&mut app, &mut screen, 100, 30);
+        screen.advance(Duration::from_millis(500));
+        let moving = frame(&mut app, &mut screen, 100, 30);
+        assert_ne!(initial, moving);
+        let key = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE);
+        app.input(&client, key).await.unwrap();
+        screen.invalidate();
+        let paused = frame(&mut app, &mut screen, 100, 30);
+        assert!(app.paused && screen.interval().is_none());
+        assert_eq!(moving, paused);
+        screen.advance(Duration::from_secs(3));
+        assert_eq!(paused, frame(&mut app, &mut screen, 100, 30));
+        app.switch(1);
+        assert!(app.paused);
+        app.input(&client, key).await.unwrap();
+        frame(&mut app, &mut screen, 100, 30);
+        assert!(screen.interval().is_some());
+    }
+
+    #[test]
+    fn live_frames_keep_reports_still_and_follow_visible_workers() {
+        let mut app = App::default();
+        let mut screen = motion::Screen::default();
+        app.replace(
+            (1..=10)
+                .map(|id| json!({"task_id":id,"state":"running","title":"Trace"}))
+                .collect(),
+        );
+        app.select(9);
+        app.event = json!({"task_id":10,"event_id":11,"body":"**Review**"});
+        let before = frame(&mut app, &mut screen, 110, 24);
+        assert!(app.list.offset() > 0);
+        screen.advance(Duration::from_millis(300));
+        let after = frame(&mut app, &mut screen, 110, 24);
+        for y in 5..24 {
+            for x in 0..110 {
+                if x == 4 && (7..22).contains(&y) && (y - 7) % 3 == 0 {
+                    assert_ne!(before[(x, y)].symbol(), after[(x, y)].symbol());
+                } else {
+                    assert_eq!(before[(x, y)], after[(x, y)]);
+                }
+            }
+        }
+        let small = frame(&mut app, &mut screen, 42, 13);
+        assert_eq!(small.area.width, 42);
+        assert_eq!(app.key(), Some(10));
+        app.rows[9]["state"] = json!("submitted");
+        screen.invalidate();
+        let refreshed = frame(&mut app, &mut screen, 42, 13);
+        assert_eq!(refreshed[(4, 4)].symbol(), "◆");
+        app.notice = Some("Review sent".into());
+        screen.invalidate();
+        frame(&mut app, &mut screen, 42, 13);
+        assert!(screen.interval().is_none());
+        app.notice = None;
+        app.launcher = Some(Launcher::default());
+        screen.invalidate();
+        frame(&mut app, &mut screen, 42, 13);
+        assert!(screen.interval().is_none());
+    }
+
+    #[test]
+    fn timeline_tracks_selection_in_long_histories() {
+        let mut app = App {
+            history: (0..100)
+                .map(|id| json!({"event_id":id,"kind":"answer"}))
+                .collect(),
+            ..App::default()
+        };
+        for id in [0, 50, 99] {
+            app.event = app.history[id].clone();
+            let line = app.timeline(42, app.theme).unwrap();
+            assert!(line.width() < 42);
+            let text = line.to_string();
+            assert_eq!(text.matches("◆").count(), 1);
+            assert_eq!(text.starts_with(" ←"), id == 0);
+            assert_eq!(text.ends_with("→ "), id == 99);
+        }
+    }
+
+    #[test]
+    fn empty_actions_fit_each_theme_and_compact_layout() {
+        let mut app = App::default();
+        for theme in crate::theme::THEMES {
+            app.theme = *theme;
+            for (tab, action) in [
+                "New worktree task",
+                "Return to Board",
+                "Dispatch from Board",
+            ]
+            .iter()
+            .enumerate()
+            {
+                app.switch(tab);
+                for (w, h) in [(42, 13), (78, 19), (80, 24), (132, 40)] {
+                    let preview = screen(&mut app, w, h);
+                    assert!(preview.contains(action) && preview.contains("q quit"));
+                    assert!(
+                        preview
+                            .chars()
+                            .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+                    );
+                }
+            }
+        }
     }
 }

@@ -5,6 +5,20 @@ description: "Launch tasks, track runs and respond to workers from the keyboard.
 
 With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use `jobctl --as worker-b ui` to see another participant’s inbox. The [Ratatui](https://ratatui.rs/) dashboard refreshes every two seconds and displays Markdown reports alongside the task list. Narrow terminals stack the panes.
 
+![The jobctl dashboard showing a worker report, event history and the animated Runs view](./images/dashboard.gif)
+
+## Read the dashboard
+
+The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The active count reflects the loaded list, and the Inbox badge shows unread events.
+
+On Board, use **←** and **→** to move through the selected task's history. The diamond at the bottom of the preview marks the event you're reading. Circles represent other events. An ellipsis indicates more history in that direction.
+
+Press **v** to pause motion. The dashboard keeps receiving updates every two seconds. Motion also pauses while you filter, choose a theme, edit or review a request, or read a confirmation. Terminals that report focus changes suspend animation when you switch away.
+
+To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation uses Unicode terminal characters and runs locally without extra daemon requests.
+
+## Keyboard shortcuts
+
 | Key | Action |
 | --- | --- |
 | `1` / `2` / `3`, Tab | Switch between Board, Inbox and Runs |
@@ -16,6 +30,7 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
 | PgUp / PgDn, Home | Scroll the preview or return to its start |
 | `t` | Open the theme picker |
+| `v` | Pause or resume motion across tabs for this session |
 | `a` | Acknowledge the selected inbox event. Previewing it leaves it unread. |
 | `r`, `q` | Refresh or quit |
 
