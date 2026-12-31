@@ -11,6 +11,29 @@ use tokio::{
 
 const MAX_EVENT: u64 = 8 * 1024 * 1024;
 
+// Match explicit assistant text only. Initialization, reasoning and tool
+// output are separate events and never count as an assistant response.
+fn assistant_text(backend: Backend, kind: &str, event: &Value) -> bool {
+    let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    match (backend, kind) {
+        (Backend::Codex, "item.completed") => {
+            event["item"]["type"] == "agent_message" && text(&event["item"]["text"])
+        }
+        (Backend::Claude | Backend::Amp, "assistant") => {
+            let body = &event["message"]["content"];
+            text(body)
+                || body.as_array().is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .any(|p| p["type"] == "text" && text(&p["text"]))
+                })
+        }
+        (Backend::Hermes, "text") => text(&event["text"]),
+        (Backend::Agy, "step_update") => text(&event["step_update"]["text_delta"]),
+        _ => false,
+    }
+}
+
 impl Run {
     pub(super) async fn stop_child(&mut self) {
         let Some(mut child) = self.child.take() else {
@@ -183,6 +206,7 @@ impl Run {
         let receive = async {
             let mut started = false;
             let mut completed = false;
+            let mut responded = false;
             let mut response = String::new();
             let mut line = Vec::new();
             loop {
@@ -207,6 +231,21 @@ impl Run {
                 .as_str()
                 .context("missing CLI event type")?;
                 self.heartbeat(tx).await?;
+                if started && !completed {
+                    if !responded && assistant_text(self.backend, kind, &event) {
+                        self.record(tx, Progress::FirstResponse).await?;
+                        responded = true;
+                    }
+                    if self.backend == Backend::Codex
+                        && kind == "item.completed"
+                        && matches!(
+                            event["item"]["type"].as_str(),
+                            Some("command_execution" | "mcp_tool_call" | "web_search")
+                        )
+                    {
+                        self.record(tx, Progress::ToolCompleted).await?;
+                    }
+                }
                 match (self.backend, kind) {
                     (Backend::Pi | Backend::Omp, "session") => {
                         ensure!(!started, "unexpected second session");

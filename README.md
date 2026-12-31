@@ -31,6 +31,8 @@ In v0.3.0 and later, press **Ctrl+P** for commands, **p** for projects, or **z**
 
 On `main` (v0.4 development), press **m** on an assignment to pick a worker model, **Enter** in Runs to inspect, cancel or retry a turn, and **D** to review changes. See [worker lifecycle and upgrade notes](docs/lifecycle.md) before trying the new database schema.
 
+The development build also supports [project worker roles and MCP clients](docs/cli.md#project-worker-roles), [local telemetry and weekly stats](docs/lifecycle.md#export-local-telemetry), and [combined previews for parallel branches](docs/review.md#combine-parallel-branches).
+
 Automatic dispatch uses your installed worker CLI and can spend model credits. [Try a manual handoff](https://docs.jobctl.systems/quickstart) without a provider account.
 
 [Dashboard shortcuts](https://docs.jobctl.systems/dashboard) · [Troubleshooting](https://docs.jobctl.systems/troubleshooting) · [Development](docs/development.md)

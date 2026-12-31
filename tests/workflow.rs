@@ -1961,3 +1961,39 @@ fn parallel_integration_reports_conflicts_and_removes_preview() {
     assert!(repo_git(&repo, &["status", "--porcelain"]).is_empty());
     assert!(!repo.join("shared.txt").exists());
 }
+
+#[test]
+fn telemetry_observes_first_response_and_tool_completions_without_payloads() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let id = launch(h, "codex", "Signals");
+    wait_phase(h, &id, "submitted");
+    let feed = run(h, &["events"]);
+    assert!(!feed.to_string().contains("private"));
+    let rows = feed.as_array().unwrap();
+    let signals = |kind: &str| rows.iter().filter(|row| row["kind"] == kind).count();
+    assert_eq!(signals("turn.first_response"), 1);
+    assert_eq!(signals("turn.tool_completed"), 2);
+    let response = rows
+        .iter()
+        .find(|r| r["kind"] == "turn.first_response")
+        .unwrap();
+    assert!(response["elapsed_ms"].is_number());
+    assert_eq!(run(h, &["telemetry"]), feed);
+    let snapshot = run(h, &["inspect", &id]);
+    assert_eq!(
+        snapshot["attempts"][0]["first_response_ms"],
+        response["elapsed_ms"]
+    );
+    let stats = run(h, &["stats", "--week"]);
+    assert_eq!(stats[0]["observed_tools"], 2);
+    assert!(stats[0]["avg_first_response_ms"].is_number());
+    assert_eq!(stats[0]["attempts"], 1);
+    let id = launch(h, "claude", "Complete");
+    wait_phase(h, &id, "submitted");
+    let snapshot = run(h, &["inspect", &id]);
+    assert!(snapshot["attempts"][0]["first_response_ms"].is_number());
+    assert!(snapshot["attempts"][0]["observed_tools"].is_null());
+}

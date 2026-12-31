@@ -222,6 +222,7 @@ enum Command {
         after: i64,
     },
     /// Replay task and worker metadata, optionally streaming JSON Lines
+    #[command(visible_alias = "telemetry")]
     Events {
         #[arg(long)]
         project: Option<String>,

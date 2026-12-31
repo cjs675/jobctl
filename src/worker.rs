@@ -121,6 +121,8 @@ impl Usage {
     }
 }
 pub enum Progress {
+    FirstResponse,
+    ToolCompleted,
     Heartbeat,
     Cancelled(String),
     Timeout(String),
@@ -305,6 +307,20 @@ impl Store {
         };
         let timed_out = matches!(change, Progress::Timeout(_));
         let (phase, event) = match change {
+            Progress::FirstResponse | Progress::ToolCompleted => {
+                let signal = if matches!(change, Progress::FirstResponse) {
+                    "first_response"
+                } else {
+                    "tool_completed"
+                };
+                tx.execute(
+                    "INSERT INTO turn_log(task_id,attempt,phase)
+                    SELECT task_id,id,? FROM attempts WHERE prompt_id=?",
+                    params![signal, id],
+                )?;
+                tx.commit()?;
+                return Ok(false);
+            }
             Progress::Usage(u) => {
                 tx.execute("UPDATE attempts SET input_tokens=?,cached_tokens=?,output_tokens=?,cost_usd=? WHERE prompt_id=?",params![u.input,u.cached,u.output,u.cost,id])?;
                 tx.commit()?;

@@ -30,9 +30,15 @@ jobctl events --project demo --after 0 --json
 jobctl events --project demo --after 123 --follow --json
 ```
 
-A snapshot returns up to 1,000 rows in an array. Follow mode drains every page and streams one JSON object per line when piped or run with `--json`. Save the last processed `id` and use it as the exclusive cursor for that home and filter. Stop with **Ctrl+C**. Reconnect after daemon restarts.
+`jobctl telemetry` is an alias for `jobctl events`. A snapshot returns up to 1,000 rows in an array. Follow mode drains every page and streams one JSON object per line when piped or run with `--json`. Save the last processed `id` and use it as the exclusive cursor for that home and filter. Stop with **Ctrl+C**. Reconnect after daemon restarts.
 
 Version 1 records include Unix milliseconds, project, task ID and kind. `task.*` tracks messages and decisions. `turn.*` tracks worker phases by attempt, backend and model. Sum only terminal turn rows for measured timing, usage and cost. Missing measurements are null. The stream excludes titles, message bodies, paths and session IDs. Project and model labels remain visible. Nothing is sent off this machine by jobctl.
+
+### Worker signals
+
+`turn.first_response` marks the first observed assistant text event from Codex, Claude, Amp, Hermes or Agy. Its `elapsed_ms` measures time since the attempt started preparing, including worktree setup. Some CLIs only send complete messages. This timing can differ from provider token latency.
+
+`turn.tool_completed` counts observed Codex command, MCP call and web search completions. The stream records timing without tool names, arguments or output. `inspect` and `stats` summarize the observations. Missing signals remain null, including for unsupported workers and older attempts.
 
 ## Cancel or recover
 

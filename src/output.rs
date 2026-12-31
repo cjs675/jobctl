@@ -95,15 +95,19 @@ fn report(label: &str, data: &Value) {
             get("base"),
             get("worktree")
         );
-        println!("Turn    Outcome      Queue ms   Run ms   Input   Output   USD");
+        println!(
+            "Turn    Outcome      Queue ms   Run ms   First ms   Tools   Input   Output   USD"
+        );
         for row in data["attempts"].as_array().into_iter().flatten() {
             let v = |key: &str| value(row, key);
             println!(
-                "{:<7} {:<12} {:>8} {:>8} {:>7} {:>8}   {}",
+                "{:<7} {:<12} {:>8} {:>8} {:>10} {:>7} {:>7} {:>8}   {}",
                 v("id"),
                 v("outcome"),
                 v("queue_ms"),
                 v("duration_ms"),
+                v("first_response_ms"),
+                v("observed_tools"),
                 v("input_tokens"),
                 v("output_tokens"),
                 v("cost_usd")
@@ -136,6 +140,11 @@ fn report(label: &str, data: &Value) {
                 v("agent_ms"),
                 v("human_wait_ms"),
                 v("cost_per_approval_usd")
+            );
+            println!(
+                "  mean first response {} ms · {} observed tool completions",
+                v("avg_first_response_ms"),
+                v("observed_tools")
             );
             println!(
                 "  mean queue {} ms · run {} ms · {} in / {} out · USD {} ({} priced)",

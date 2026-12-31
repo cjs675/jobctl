@@ -31,6 +31,11 @@ if backend == "codex":
     resumed = option("resume") if "resume" in args else None
     emit(type="thread.started", thread_id=session)
     emit(type="turn.started")
+    if prompt.endswith("Signals"):
+        emit(type="item.started", item={"type": "command_execution", "command": "private tool"})
+        emit(type="item.completed", item={"type": "command_execution", "command": "private tool"})
+        emit(type="item.completed", item={"type": "mcp_tool_call", "arguments": "private tool"})
+        emit(type="item.completed", item={"type": "agent_message", "text": "private first"})
     emit(type="item.completed", item={"type": "agent_message", "text": "private intermediate"})
 elif backend == "hermes":
     assert args[0] == "chat" and option("--query-file") == "-"

@@ -38,8 +38,13 @@ impl Store {
             FROM tasks t LEFT JOIN runs r ON t.id=r.task_id LEFT JOIN attempts a USING(prompt_id) WHERE t.id=?",params![i64::from(self.limits.stall_after)*1000,task],row_json).context("task not found")?;
         data["stalled"] = json!(data["stalled"] == 1);
         data["attempts"]=list(&self.db,"SELECT * FROM (SELECT id,backend,model,input_event,queued_ms,started_ms,finished_ms,activity_ms,outcome,
-            max(0,started_ms-queued_ms) AS queue_ms,max(0,finished_ms-started_ms) AS duration_ms,input_tokens,cached_tokens,output_tokens,cost_usd
-            FROM attempts WHERE task_id=? ORDER BY id DESC LIMIT 100) ORDER BY id",[task])?;
+            max(0,started_ms-queued_ms) AS queue_ms,max(0,finished_ms-started_ms) AS duration_ms,input_tokens,cached_tokens,output_tokens,cost_usd,
+            max(0,first_ms-started_ms) first_response_ms,observed_tools
+            FROM attempts LEFT JOIN (
+                SELECT attempt,min(at_ms) FILTER(WHERE phase='first_response') first_ms,
+                    sum(1) FILTER(WHERE phase='tool_completed') observed_tools
+                FROM turn_log WHERE task_id=?1 AND phase IN ('first_response','tool_completed') GROUP BY attempt
+            ) ON attempt=attempts.id WHERE task_id=?1 ORDER BY id DESC LIMIT 100) ORDER BY id",[task])?;
         Ok(data)
     }
 
@@ -89,12 +94,17 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> R
     };
     // Match the worker reply to its immediate lead decision. A retry may share
     // the original input event, so only completed handoffs can incur wait time.
-    list(db,&format!("WITH turns AS (
-        SELECT a.*,t.project,e.kind input_kind,
+    list(db,&format!("WITH signals AS (
+        SELECT attempt,min(at_ms) FILTER(WHERE phase='first_response') first_ms,
+            sum(1) FILTER(WHERE phase='tool_completed') observed_tools
+        FROM turn_log WHERE phase IN ('first_response','tool_completed') GROUP BY attempt
+    ), turns AS (
+        SELECT a.*,t.project,e.kind input_kind,first_ms,observed_tools,
           CASE WHEN outcome IN ('submitted','blocked') THEN
             (SELECT id FROM events WHERE task_id=a.task_id AND id>a.input_event
              AND kind IN ('submitted','question') ORDER BY id LIMIT 1) END reply_id
         FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN events e ON e.id=a.input_event
+        LEFT JOIN signals ON attempt=a.id
         WHERE (?1 IS NULL OR t.project=?1) AND (NOT ?2 OR a.queued_ms BETWEEN
             (unixepoch('subsec')-604800)*1000 AND unixepoch('subsec')*1000)
     ), measured AS (
@@ -111,6 +121,7 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> R
         count(*) FILTER(WHERE outcome IN ('failed','timeout')) failed,count(*) FILTER(WHERE outcome='timeout') timeouts,
         count(*) FILTER(WHERE outcome IS NULL) pending, count(DISTINCT input_event) FILTER(WHERE input_kind='revision') revisions,
         round(avg(max(0,started_ms-queued_ms)),1) avg_queue_ms,round(avg(max(0,finished_ms-started_ms)),1) avg_duration_ms,
+        round(avg(max(0,first_ms-started_ms)),1) avg_first_response_ms,sum(observed_tools) observed_tools,
         sum(max(0,finished_ms-started_ms)) agent_ms,sum(wait_ms) human_wait_ms,
         sum(input_tokens) input_tokens,sum(cached_tokens) cached_tokens,sum(output_tokens) output_tokens,sum(cost_usd) cost_usd,
         count(input_tokens) metered_attempts,count(cost_usd) priced_attempts,
@@ -119,11 +130,12 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> R
 }
 
 pub fn events(db: &Connection, project: Option<&str>, after: i64) -> Result<Value> {
-    // Only terminal rows expose measurements. Replaying an earlier phase must
-    // never attribute future usage or an outcome to that phase.
+    // Only terminal rows expose final usage and outcomes. Replaying an earlier
+    // signal must never attribute future measurements to that signal.
     list(db, "SELECT 1 version,x.id,t.id task_id,t.project,x.event_id,l.attempt,
         coalesce(l.at_ms,CAST(round(unixepoch(e.created_at,'subsec')*1000) AS INTEGER)) at_ms,
         coalesce('task.'||e.kind,'turn.'||l.phase) kind,a.backend,a.model,
+        CASE WHEN l.phase IN ('first_response','tool_completed') THEN max(0,l.at_ms-a.started_ms) END elapsed_ms,
         f.outcome,max(0,f.started_ms-f.queued_ms) queue_ms,max(0,f.finished_ms-f.started_ms) duration_ms,
         f.input_tokens,f.cached_tokens,f.output_tokens,f.cost_usd
         FROM timeline x LEFT JOIN events e ON e.id=x.event_id LEFT JOIN turn_log l ON l.id=x.log_id
