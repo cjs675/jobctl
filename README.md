@@ -22,6 +22,7 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 | `1` / `2` / `3`, Tab | Switch between Board, Inbox and Runs |
 | `n` on Board | Create a task and launch it in a new worktree |
 | `d` on Board | Dispatch the selected assignment as its lead |
+| Enter on Board or Inbox | Answer a question or review a submission as the task lead |
 | ↑ / ↓ or `k` / `j` | Select a row |
 | ← / → | Browse the selected task’s event history on Board |
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
@@ -41,6 +42,17 @@ Press **n**, type a title and press **Enter** to review. By default, jobctl uses
 - Press **d** on an existing assigned task to choose its repository, backend and model. Its original assignment and spec stay intact.
 - Review the repository root and base commit. **y** queues the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.
 - The Board selects the queued task. Press **3** for the worktree path and branch. The daemon records a new assignment and its queue entry together. A worker failure after queueing leaves the task blocked for review.
+
+### Answer and review from the dashboard
+
+Select the latest question or submission on **Board** or **Inbox** and press **Enter**. Read the worker’s report and verify any changes in its worktree before approving.
+
+- **Answer** sends a decision to the worker. For a failed run, an answer hands the task back to the worker label for manual follow-up.
+- **Request changes** opens by default on submissions. Press **Tab** to switch to **Approve**. Each action keeps a separate draft while the dialog is open.
+- Type or paste a message. **Ctrl+N** inserts a line break and **Ctrl+U** clears the draft. Press **Enter** to check the message, then **y** to send. **Esc** returns to editing or cancels from the editor.
+- A successful response marks just that event read. If another participant advances the task, the daemon rejects the outdated response and leaves the draft open. Check the latest event before responding again.
+
+Answers and revision requests on active worker sessions can consume model credits. Approval records the decision without starting a turn, merging changes or removing the worktree. Restart an older daemon with the rebuilt `jobctl serve` before using these actions.
 
 ### Themes
 

@@ -103,6 +103,14 @@ impl DispatchOptions {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Decision {
+    Answer,
+    Revise,
+    Approve,
+}
+
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
@@ -137,6 +145,13 @@ enum Command {
     Start { task: i64 },
     /// Pause for a decision from the lead
     Ask { task: i64, question: String },
+    // Dashboard decisions are tied to the event displayed when the draft opened.
+    #[command(skip)]
+    Respond {
+        event: i64,
+        action: Decision,
+        message: String,
+    },
     /// Reply to a blocked worker and resume the task
     Answer { task: i64, answer: String },
     /// Submit work for review, optionally attaching a Markdown report

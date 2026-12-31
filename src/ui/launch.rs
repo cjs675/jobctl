@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     prelude::*,
     widgets::{Block, Clear, Paragraph, Wrap},
@@ -265,44 +265,7 @@ impl Launcher {
                 self.backend = backends[(i + step) % backends.len()];
             }
             _ if self.focus == BACKEND => {}
-            code => {
-                let value = &mut self.values[self.focus];
-                let prev = value[..self.cursor]
-                    .char_indices()
-                    .next_back()
-                    .map_or(0, |(i, _)| i);
-                match code {
-                    Home => self.cursor = 0,
-                    End => self.cursor = value.len(),
-                    Left => self.cursor = prev,
-                    Right => {
-                        self.cursor += value[self.cursor..]
-                            .chars()
-                            .next()
-                            .map_or(0, char::len_utf8)
-                    }
-                    Backspace => {
-                        value.drain(prev..self.cursor);
-                        self.cursor = prev;
-                    }
-                    Delete if self.cursor < value.len() => {
-                        value.remove(self.cursor);
-                    }
-                    Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        value.clear();
-                        self.cursor = 0;
-                    }
-                    Char(c)
-                        if !c.is_control()
-                            && !key
-                                .modifiers
-                                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                    {
-                        self.insert(&c.to_string())
-                    }
-                    _ => {}
-                }
-            }
+            _ => super::edit(&mut self.values[self.focus], &mut self.cursor, key, 4096)?,
         }
         Ok(Outcome::Editing)
     }

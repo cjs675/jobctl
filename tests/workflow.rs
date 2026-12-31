@@ -688,12 +688,24 @@ fn schema_upgrade_preserves_cli_routes_and_constraints() {
     );
 }
 
-#[test]
-fn launch_is_atomic_and_routes_the_spec_to_a_worktree() {
+fn dashboard_request(h: &Path, req: Value) -> Result<Value, String> {
     use std::{
         io::{Read, Write},
         os::unix::net::UnixStream,
     };
+    let mut sock = UnixStream::connect(h.join("jobctl.sock")).unwrap();
+    let data = serde_json::to_vec(&req).unwrap();
+    sock.write_all(&(data.len() as u32).to_be_bytes()).unwrap();
+    sock.write_all(&data).unwrap();
+    let mut len = [0; 4];
+    sock.read_exact(&mut len).unwrap();
+    let mut buf = vec![0; u32::from_be_bytes(len) as usize];
+    sock.read_exact(&mut buf).unwrap();
+    serde_json::from_slice::<Result<Value, String>>(&buf).unwrap()
+}
+
+#[test]
+fn launch_is_atomic_and_routes_the_spec_to_a_worktree() {
     let dir = home();
     let h = dir.path();
     cli_fixture(h);
@@ -713,15 +725,7 @@ fn launch_is_atomic_and_routes_the_spec_to_a_worktree() {
                 "options":{"repo":repo,"base":String::from_utf8_lossy(&base).trim(),"backend":"pi","model":model}
             }}
         });
-        let mut sock = UnixStream::connect(h.join("jobctl.sock")).unwrap();
-        let data = serde_json::to_vec(&req).unwrap();
-        sock.write_all(&(data.len() as u32).to_be_bytes()).unwrap();
-        sock.write_all(&data).unwrap();
-        let mut len = [0; 4];
-        sock.read_exact(&mut len).unwrap();
-        let mut buf = vec![0; u32::from_be_bytes(len) as usize];
-        sock.read_exact(&mut buf).unwrap();
-        serde_json::from_slice::<Result<Value, String>>(&buf).unwrap()
+        dashboard_request(h, req)
     };
     assert!(send("-bad").unwrap_err().contains("invalid worker model"));
     assert_eq!(run(h, &["board"]), serde_json::json!([]));
@@ -740,4 +744,64 @@ fn launch_is_atomic_and_routes_the_spec_to_a_worktree() {
     );
     assert_eq!(run(h, &["runs", "1"])[0]["backend"], "pi");
     assert_eq!(run(h, &["history", "1"])[1]["kind"], "dispatched");
+}
+
+#[test]
+fn dashboard_decisions_resume_only_the_reviewed_event() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let id = launch(h, "codex", "Ask first");
+    wait_phase(h, &id, "blocked");
+    let status = run(h, &["runs", &id]);
+    let tree = Path::new(status[0]["worktree"].as_str().unwrap());
+    let latest = || {
+        run(h, &["history", &id])
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["event_id"]
+            .as_i64()
+            .unwrap()
+    };
+    let respond = |actor: &str, event: i64, action: &str, message: &str| {
+        dashboard_request(
+            h,
+            serde_json::json!({
+                "actor":actor, "command":{"respond":{"event":event,"action":action,"message":message}}
+            }),
+        )
+    };
+    let question = latest();
+    assert!(respond("worker", question, "answer", "no").is_err());
+    assert!(respond("codex", question, "approve", "no").is_err());
+    assert!(respond("codex", question, "answer", " ").is_err());
+    assert_eq!(run(h, &["inbox"])[0]["event_id"], question);
+    respond("codex", question, "answer", "Blue").unwrap();
+    wait_phase(h, &id, "submitted");
+    let first = latest();
+    assert_eq!(run(h, &["inbox"]).as_array().unwrap().len(), 1);
+    respond("codex", first, "revise", "More tests").unwrap();
+    wait_phase(h, &id, "submitted");
+    let second = latest();
+    assert_ne!(first, second);
+    // A second dashboard is still displaying the previous submission.
+    assert!(respond("codex", first, "approve", "stale").is_err());
+    assert_eq!(run(h, &["inbox"])[0]["event_id"], second);
+    respond("codex", second, "approve", "Looks good").unwrap();
+    assert!(respond("codex", second, "approve", "duplicate").is_err());
+    assert_eq!(run(h, &["inbox"]), serde_json::json!([]));
+    assert_eq!(run(h, &["board"])[0]["state"], "approved");
+    assert_eq!(
+        run(h, &["read", &latest().to_string()])["body"],
+        "Looks good"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join(".prompts"))
+            .unwrap()
+            .lines()
+            .count(),
+        3
+    );
 }

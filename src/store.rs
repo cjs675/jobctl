@@ -1,4 +1,4 @@
-use crate::{Assignment, Command, MAX_BODY, Request};
+use crate::{Assignment, Command, Decision, MAX_BODY, Request};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
@@ -141,6 +141,44 @@ fn document(summary: &str, attachment: &Option<String>) -> Result<String> {
     })
 }
 
+// Compare the exact event inside the write transaction. The task can have returned
+// to the same state after a different client answered or requested another turn.
+fn respond(
+    tx: &Transaction,
+    actor: &str,
+    event: i64,
+    action: Decision,
+    message: &str,
+) -> Result<Value> {
+    let (task, kind): (i64, String) = tx
+        .query_row(
+            "SELECT task_id, kind FROM events e WHERE e.id=? AND recipient=?
+         AND NOT EXISTS (SELECT 1 FROM events WHERE task_id=e.task_id AND id>e.id)",
+            params![event, actor],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .context("Event unavailable. Check latest task.")?;
+    let command = match (kind.as_str(), action) {
+        ("question" | "failed", Decision::Answer) => Command::Answer {
+            task,
+            answer: message.into(),
+        },
+        ("submitted", Decision::Revise) => Command::Revise {
+            task,
+            feedback: message.into(),
+        },
+        ("submitted", Decision::Approve) => Command::Approve {
+            task,
+            decision: message.into(),
+        },
+        _ => bail!("Invalid action for this event"),
+    };
+    let result = apply(tx, actor, &command)?;
+    tx.execute("INSERT OR IGNORE INTO receipts VALUES(?)", [event])?;
+    Ok(result)
+}
+
 fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
     use Command::*;
     let (id, kind, state, recipient, body) = if let Assign(assignment) | Launch { assignment, .. } =
@@ -169,6 +207,11 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         )
     } else {
         let (id, by_worker, from, to, kind, body) = match c {
+            Respond {
+                event,
+                action,
+                message,
+            } => return respond(tx, actor, *event, *action, message),
             Dispatch { task, options } => {
                 return crate::worker::dispatch(tx, actor, *task, options);
             }

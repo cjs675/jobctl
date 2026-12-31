@@ -70,6 +70,7 @@ pub async fn call(home: &Path, request: Request) -> Result<Value> {
         Command::Dispatch { .. } | Command::Launch { .. } => {
             "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
         }
+        Command::Respond { .. } => "Response lost. Check history and restart outdated daemons.",
         _ => "daemon connection lost",
     })?;
     serde_json::from_slice::<Reply>(&frame)?.map_err(anyhow::Error::msg)
@@ -124,6 +125,10 @@ pub async fn serve(home: &Path) -> Result<()> {
                             request.command,
                             Command::Dispatch { .. }
                                 | Command::Launch { .. }
+                                | Command::Respond {
+                                    action: crate::Decision::Answer | crate::Decision::Revise,
+                                    ..
+                                }
                                 | Command::Answer { .. }
                                 | Command::Revise { .. }
                         )
@@ -139,6 +144,7 @@ pub async fn serve(home: &Path) -> Result<()> {
                             Command::Assign(_)
                                 | Command::Start { .. }
                                 | Command::Ask { .. }
+                                | Command::Respond { .. }
                                 | Command::Answer { .. }
                                 | Command::Submit { .. }
                                 | Command::Revise { .. }

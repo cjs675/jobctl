@@ -1,5 +1,6 @@
 mod launch;
 mod picker;
+mod respond;
 use crate::theme::Theme;
 use crate::{
     Command, Request, daemon,
@@ -13,6 +14,7 @@ use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, List, ListItem, ListState, Paragraph, Wrap},
 };
+use respond::Response;
 use serde_json::Value;
 use std::{
     path::Path,
@@ -21,11 +23,53 @@ use std::{
 
 const TABS: [&str; 3] = ["Board", "Inbox", "Runs"];
 
+// Cursors are byte offsets kept on UTF-8 boundaries, including after a paste.
+fn edit(value: &mut String, cursor: &mut usize, key: KeyEvent, limit: usize) -> Result<()> {
+    use KeyCode::*;
+    let previous = || {
+        value[..*cursor]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(i, _)| i)
+    };
+    match key.code {
+        Home => *cursor = 0,
+        End => *cursor = value.len(),
+        Left => *cursor = previous(),
+        Right => *cursor += value[*cursor..].chars().next().map_or(0, char::len_utf8),
+        Backspace => {
+            let prev = previous();
+            value.drain(prev..*cursor);
+            *cursor = prev;
+        }
+        Delete if *cursor < value.len() => {
+            value.remove(*cursor);
+        }
+        Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            value.clear();
+            *cursor = 0;
+        }
+        Char(c)
+            if !c.is_control()
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            anyhow::ensure!(value.len() + c.len_utf8() <= limit, "Field too long");
+            value.insert(*cursor, c);
+            *cursor += c.len_utf8();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct App {
     theme: Theme,
     picker: Option<Picker>,
     launcher: Option<Launcher>,
+    response: Option<Response>,
     notice: Option<String>,
     tab: usize,
     unread: usize,
@@ -142,6 +186,18 @@ impl App {
             return Ok(false);
         }
         self.notice = None;
+        if let Some(form) = &mut self.response {
+            match form.input(client, key).await {
+                respond::Outcome::Editing => (),
+                respond::Outcome::Cancelled => self.response = None,
+                respond::Outcome::Sent(notice) => {
+                    self.response = None;
+                    self.notice = Some(notice);
+                    self.refresh(client).await?;
+                }
+            }
+            return Ok(true);
+        }
         if let Some(launcher) = &mut self.launcher {
             match launcher.input(client, key).await {
                 Outcome::Editing => (),
@@ -182,6 +238,14 @@ impl App {
         }
         match key.code {
             Char('q') => return Ok(false),
+            Enter if self.tab != 2 => {
+                if self.response_hint(&client.actor).is_some() {
+                    self.response = Response::new(&self.event);
+                } else {
+                    self.notice = Some("No action for this event".into());
+                }
+                return Ok(true);
+            }
             Char('n') if self.tab == 0 => {
                 self.launcher = Some(Launcher::default());
                 return Ok(true);
@@ -315,7 +379,9 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
                         }
                     }
                     Event::Paste(text) => {
-                        if let Some(form) = &mut app.launcher {
+                        if let Some(form) = &mut app.response {
+                            form.paste(&text);
+                        } else if let Some(form) = &mut app.launcher {
                             form.paste(&text);
                         } else if app.editing {
                             app.filter.extend(text.chars().filter(|c| !c.is_control()));
@@ -326,6 +392,7 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
                 }
             }
             if Instant::now() >= refresh {
+                app.notice = None;
                 app.refresh(&client).await?;
                 refresh = Instant::now() + Duration::from_secs(2);
             }
@@ -373,6 +440,20 @@ fn panel(title: String, theme: Theme) -> Block<'static> {
 }
 
 impl App {
+    fn response_hint(&self, actor: &str) -> Option<&'static str> {
+        if self.event["recipient"] != actor
+            || self.tab == 2
+            || (self.tab == 0 && self.history.last()?["event_id"] != self.event["event_id"])
+        {
+            return None;
+        }
+        match self.event["kind"].as_str()? {
+            "submitted" => Some("Enter review"),
+            "question" | "failed" => Some("Enter answer"),
+            _ => None,
+        }
+    }
+
     fn draw(&mut self, f: &mut Frame, actor: &str) {
         let theme = self
             .picker
@@ -474,6 +555,8 @@ impl App {
         };
         let help = if let Some(notice) = &self.notice {
             notice.clone()
+        } else if let Some(form) = &self.response {
+            form.help().to_string()
         } else if self.launcher.as_ref().is_some_and(Launcher::reviewing) {
             "Only committed files enter the worktree".to_string()
         } else if self.launcher.is_some() {
@@ -485,6 +568,19 @@ impl App {
                 .unwrap_or_default()
         } else if self.editing {
             "Type to filter   Enter apply   Esc clear".to_string()
+        } else if let Some(action) = self.response_hint(actor) {
+            let other = if self.tab == 0 {
+                "n new  d dispatch"
+            } else {
+                "a acknowledge"
+            };
+            if area.width >= 86 {
+                format!(
+                    "{action}   {other}   Tab switch   ↑↓ move   PgUp/Dn scroll   / find   q quit"
+                )
+            } else {
+                format!("{action}   {other}   q quit")
+            }
         } else if self.tab == 0 {
             if area.width >= 105 {
                 "n new task   d dispatch   Tab switch   ↑↓ move   ←→ history   PgUp/Dn scroll   / find   t theme   q quit"
@@ -505,6 +601,9 @@ impl App {
             picker.draw(f, self.theme);
         }
         if let Some(form) = &mut self.launcher {
+            form.draw(f, theme);
+        }
+        if let Some(form) = &mut self.response {
             form.draw(f, theme);
         }
     }
@@ -730,6 +829,82 @@ mod tests {
         assert!(!text.contains("Spec file"));
         app.input(&client, key(Esc)).await.unwrap();
         assert_eq!(app.key(), Some(3));
+    }
+
+    #[tokio::test]
+    async fn dashboard_response_keeps_separate_drafts_and_pins_the_event() {
+        use KeyCode::*;
+        let home = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut app = App {
+            theme: terminal_theme(),
+            ..App::default()
+        };
+        app.replace(vec![
+            json!({"task_id":4,"title":"Fix cache","state":"submitted"}),
+        ]);
+        app.history = vec![json!({"event_id":7}), json!({"event_id":9})];
+        app.event = json!({"event_id":7,"task_id":4,"recipient":"lead","sender":"worker","kind":"submitted","body":"Verified"});
+        assert!(app.response_hint("lead").is_none());
+        app.event["event_id"] = json!(9);
+        assert!(app.response_hint("other").is_none());
+        assert!(screen(&mut app, 100, 24).contains("Enter review"));
+        app.input(&client, key(Enter)).await.unwrap();
+        app.input(&client, key(Enter)).await.unwrap();
+        assert!(screen(&mut app, 42, 13).contains("Enter a message first"));
+        app.response.as_mut().unwrap().paste(
+            "Add coverage
+for π",
+        );
+        app.input(&client, key(Tab)).await.unwrap();
+        app.response.as_mut().unwrap().paste("Verified locally");
+        app.select(0);
+        app.input(&client, key(Enter)).await.unwrap();
+        let text = screen(&mut app, 42, 13);
+        assert!(text.contains("Task #4   E9") && text.contains("y approve"));
+        assert!(text.contains("Verified locally") && !text.contains("Add coverage"));
+        for code in [Esc, Tab, Enter] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        let text = screen(&mut app, 110, 24);
+        assert!(text.contains("y request changes") && text.contains("for π"));
+        assert!(!text.contains("Verified locally"));
+        for code in [Esc, Esc] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        assert!(app.response.is_none());
+    }
+
+    #[tokio::test]
+    async fn inbox_answers_distinguish_manual_recovery_and_keep_failed_drafts() {
+        use KeyCode::*;
+        let home = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut app = App {
+            tab: 1,
+            ..App::default()
+        };
+        app.replace(vec![json!({"event_id":8,"task_id":2,"kind":"failed"})]);
+        app.event =
+            json!({"event_id":8,"task_id":2,"kind":"failed","recipient":"lead","sender":"other"});
+        assert!(screen(&mut app, 42, 13).contains("Enter answer"));
+        app.input(&client, key(Enter)).await.unwrap();
+        assert!(screen(&mut app, 42, 13).contains("No worker restart"));
+        for code in [Char('q'), Enter, Char('y')] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        let text = screen(&mut app, 90, 20);
+        assert!(text.contains("daemon unavailable") && text.contains("q▏"));
+        app.input(&client, key(Esc)).await.unwrap();
+        assert!(app.response.is_none());
     }
 
     #[test]
