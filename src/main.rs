@@ -1,6 +1,7 @@
 mod config;
 mod daemon;
 mod lifecycle;
+mod mcp;
 mod output;
 mod profile;
 mod review;
@@ -163,6 +164,13 @@ struct Limits {
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
+    /// Serve jobctl tools over MCP stdio (read-only by default)
+    #[serde(skip)]
+    Mcp {
+        /// Also allow manual assign, start, ask, submit and ack
+        #[arg(long)]
+        allow_handoffs: bool,
+    },
     /// Create a jobctl.toml template in the Git root
     #[serde(skip)]
     Init {
@@ -429,6 +437,9 @@ async fn run() -> Result<()> {
             key,
             command: Box::new(command),
         };
+    }
+    if let Command::Mcp { allow_handoffs } = command {
+        return mcp::serve(home, actor, !no_start, allow_handoffs).await;
     }
     if let Command::Init { repo } = command {
         return config::init(&repo).await;

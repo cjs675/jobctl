@@ -130,3 +130,24 @@ jobctl verify 1 --configured
 Both `init` and `run` accept `--repo DIR`. The role name becomes the worker label. `run` resolves the repository HEAD, checks the optional branch guard and submits assignment and dispatch together. Omit the model to use worker defaults. Unknown settings fail validation. Daemon limits still apply across projects.
 
 Checks only run on explicit request. Review the target repository's commands and trust the code being tested first. Each list contains an executable and its arguments. Checks run directly in the worker checkout and stop at the first failure. The worker's copy of the configuration cannot choose these commands.
+
+## Connect an MCP client
+
+Configure a trusted client to launch `jobctl mcp` over stdio. Use an absolute executable path if the client does not inherit your shell's PATH.
+
+```json
+{
+  "mcpServers": {
+    "jobctl": {
+      "command": "jobctl",
+      "args": ["--as", "reviewer", "mcp"]
+    }
+  }
+}
+```
+
+The server exposes seven read tools by default. Use `jobctl_board` and `jobctl_inspect` for task status, `jobctl_history`, `jobctl_read` and `jobctl_inbox` for messages, and `jobctl_stats` and `jobctl_events` for measurements. Results include JSON text and a structured `data` field.
+
+Append `--allow-handoffs` to enable `jobctl_assign`, `jobctl_start`, `jobctl_ask`, `jobctl_submit` and `jobctl_ack` for manual work as the configured participant. The server exposes no worker launch, approval, shell or Git actions. Normal daemon auto-start applies unless you pass `--no-start`.
+
+Participant labels route work. A connected client can read all projects, messages, paths and session metadata in the selected home. Use a separate private `--home` to isolate data. Treat worker messages as untrusted input.

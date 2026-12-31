@@ -1675,3 +1675,104 @@ commands=[["touch","verified"], ["test","-f","verified"]]
     assert!(failure(h, &["verify", "1", "--configured"]).contains("check failed"));
     drop(server);
 }
+
+#[test]
+fn mcp_stdio_tools_respect_actor_and_write_opt_in() {
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let dir = home();
+    let h = dir.path();
+    let _daemon = start(h);
+    run(h, &["assign", "demo", "peer", "Handle this"]);
+    for writes in [false, true] {
+        let mut cmd = cli(h);
+        cmd.args(["--as", "peer", "--no-start", "mcp"]);
+        if writes {
+            cmd.arg("--allow-handoffs");
+        }
+        let mut child = Server(
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut stdin = child.0.stdin.take().unwrap();
+        let out = child.0.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                if tx.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut rpc = |id: i64, method: &str, params: Value| {
+            let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
+            if id != 0 {
+                message["id"] = json!(id);
+            }
+            writeln!(stdin, "{message}").unwrap();
+            if id == 0 {
+                return Value::Null;
+            }
+            let line = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("missing MCP response");
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], id, "{reply}");
+            reply
+        };
+        let hello = rpc(
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
+        );
+        assert_eq!(hello["result"]["serverInfo"]["name"], "jobctl");
+        rpc(0, "notifications/initialized", json!({}));
+        let list = rpc(2, "tools/list", json!({}));
+        let tools = list["result"]["tools"].as_array().unwrap();
+        for name in [
+            "jobctl_board",
+            "jobctl_inspect",
+            "jobctl_history",
+            "jobctl_inbox",
+            "jobctl_stats",
+            "jobctl_events",
+            "jobctl_read",
+        ] {
+            assert!(
+                tools
+                    .iter()
+                    .any(|t| t["name"] == name && t["inputSchema"]["type"] == "object"),
+                "{name}"
+            );
+        }
+        assert_eq!(tools.iter().any(|t| t["name"] == "jobctl_start"), writes);
+        let mut call = |id, name: &str, args: Value| {
+            rpc(id, "tools/call", json!({"name":name,"arguments":args}))
+        };
+        let inbox = call(3, "jobctl_inbox", json!({}));
+        assert_eq!(
+            inbox["result"]["structuredContent"]["data"][0]["kind"], "assigned",
+            "{inbox}"
+        );
+        let invalid = call(4, "jobctl_inspect", json!({"task":999}));
+        assert_eq!(invalid["result"]["isError"], true);
+        let bad = call(5, "jobctl_start", json!({"task":1,"actor":"codex"}));
+        assert!(
+            bad["error"].is_object() || bad["result"]["isError"] == true,
+            "{bad}"
+        );
+        let start = call(6, "jobctl_start", json!({"task":1}));
+        if writes {
+            assert_eq!(start["result"]["isError"], false, "{start}");
+            let submitted = call(7, "jobctl_submit", json!({"task":1,"summary":"Done"}));
+            assert_eq!(submitted["result"]["isError"], false, "{submitted}");
+            assert_eq!(run(h, &["board"])[0]["state"], "submitted");
+        } else {
+            assert!(start["error"].is_object() || start["result"]["isError"] == true);
+            assert_eq!(run(h, &["board"])[0]["state"], "assigned");
+        }
+    }
+}

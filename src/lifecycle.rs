@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 
-#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize)]
+#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "lowercase")]
 pub enum Group {
     Backend,
