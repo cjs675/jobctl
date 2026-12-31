@@ -114,7 +114,11 @@ impl Bridge {
 
     #[tool(description = "List task messages with previews and event IDs.")]
     async fn jobctl_history(&self, Parameters(p): Parameters<Task>) -> CallToolResult {
-        self.call(Command::History { task: p.task }).await
+        self.call(Command::History {
+            task: p.task,
+            after: 0,
+        })
+        .await
     }
 
     #[tool(description = "Read a full task event and any attached text by event ID.")]

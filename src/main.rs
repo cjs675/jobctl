@@ -297,7 +297,12 @@ enum Command {
     Subscribe,
     // The dashboard needs project and worker filters before each tab's row limit.
     #[command(skip)]
-    Workspace { scope: Scope, tab: usize },
+    Workspace {
+        scope: Scope,
+        tab: usize,
+        #[serde(default)]
+        since: Option<i64>,
+    },
     /// Inspect tracked worker sessions and worktrees
     Runs { task: Option<i64> },
     /// Begin an assigned task
@@ -327,7 +332,12 @@ enum Command {
     /// List the latest tasks, optionally for one project
     Board { project: Option<String> },
     /// List task events and their identifiers
-    History { task: i64 },
+    History {
+        task: i64,
+        #[arg(skip)]
+        #[serde(default)]
+        after: i64,
+    },
     /// Show an event's full text, including any attached document
     Read { event: i64 },
     /// List unread messages, optionally waiting up to N seconds for the first

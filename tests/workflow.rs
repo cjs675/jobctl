@@ -770,6 +770,33 @@ fn dashboard_request(h: &Path, req: Value) -> Result<Value, String> {
 }
 
 #[test]
+fn board_refresh_skips_unchanged_projects_and_appends_history() {
+    use serde_json::json;
+    let dir = home();
+    let h = dir.path();
+    let _server = start(h);
+    run(h, &["assign", "demo", "worker", "first"]);
+    let call =
+        |command: Value| dashboard_request(h, json!({"actor":"codex","command":command})).unwrap();
+    let view = |since: Value| {
+        call(json!({"workspace":{"tab":0,"scope":{"project":"demo"},"since":since}}))
+    };
+    let first = view(Value::Null);
+    assert_eq!(first["rows"][0]["state"], "assigned");
+    run(h, &["assign", "elsewhere", "worker", "second"]);
+    let quiet = view(first["cursor"].clone());
+    assert!(quiet["rows"].is_null());
+    assert_eq!(quiet["groups"].as_array().unwrap().len(), 2);
+    run(h, &["--as", "worker", "start", "1"]);
+    let latest = view(first["cursor"].clone());
+    assert_eq!(latest["rows"][0]["state"], "running");
+    let tail = call(json!({"history":{"task":1,"after":1}}));
+    assert_eq!(tail.as_array().unwrap().len(), 1);
+    assert_eq!(tail[0]["event_id"], 3);
+    assert_eq!(run(h, &["history", "1"]).as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn launch_is_atomic_and_routes_the_spec_to_a_worktree() {
     let dir = home();
     let h = dir.path();

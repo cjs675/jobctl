@@ -167,24 +167,30 @@ impl Store {
             Runs { task } => runs(db, *task, &Scope::default()),
             Board { project } => board(db, &Scope { project: project.clone(), worker: None }),
             Inbox { .. } => inbox(db, actor, &Scope::default()),
-            Workspace { scope, tab } => {
+            Workspace { scope, tab, since } => {
+                // Every board change appends an event in the same transaction.
+                let cursor: i64 = match &scope.project {
+                    Some(project) => db.query_row("SELECT coalesce(max(id),0) FROM timeline WHERE project=?", [project], |r|r.get(0))?,
+                    None => db.query_row("SELECT coalesce(max(id),0) FROM timeline", [], |r|r.get(0))?,
+                };
                 let groups = list(db,
                     "SELECT * FROM workspace_counts ORDER BY project,worker", [])?;
                 let unread = inbox(db, actor, scope)?;
                 let count = unread.as_array().context("invalid inbox response")?.len();
                 let rows = match tab {
+                    0 if *since == Some(cursor) => Value::Null,
                     0 => board(db, scope)?,
                     1 => unread,
                     2 => runs(db, None, scope)?,
                     _ => bail!("unknown dashboard tab"),
                 };
-                Ok(json!({"groups":groups, "rows":rows, "unread":count, "capacity":self.capacity()?}))
+                Ok(json!({"cursor":cursor,"groups":groups, "rows":rows, "unread":count, "capacity":self.capacity()?}))
             }
-            History { task } => list(
+            History { task,after } => list(
                 db,
                 "SELECT id AS event_id,kind,sender,recipient,substr(body,1,240) AS preview,created_at
-                 FROM events WHERE task_id=? ORDER BY id",
-                params![task],
+                 FROM events WHERE task_id=? AND id>? ORDER BY id",
+                params![task,after],
             ),
             Read { event } => {
                 let mut stmt = db.prepare(
@@ -580,7 +586,7 @@ mod tests {
         let board = check("board", Command::Board { project: None }, 2_000)?;
         assert_eq!(board.as_array().unwrap().len(), 100);
         assert_eq!(board[0]["task_id"], 10_000);
-        let history = check("history", Command::History { task: 1 }, 200)?;
+        let history = check("history", Command::History { task: 1, after: 0 }, 200)?;
         assert_eq!(history.as_array().unwrap().len(), 4);
         // Resume ten entries before the end of 40k task events and 20k turn logs.
         let events = check(
@@ -627,6 +633,7 @@ mod tests {
         let workspace = check(
             "workspace",
             Command::Workspace {
+                since: None,
                 scope: Scope::default(),
                 tab: 0,
             },
@@ -673,6 +680,7 @@ mod tests {
         let snapshot = Request {
             actor: "lead".into(),
             command: Command::Workspace {
+                since: None,
                 tab: 1,
                 scope: Scope::default(),
             },
@@ -729,6 +737,7 @@ mod tests {
         };
         for tab in 0..3 {
             let view = call(Command::Workspace {
+                since: None,
                 scope: scope.clone(),
                 tab,
             });

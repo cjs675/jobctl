@@ -77,8 +77,17 @@ fn edit(value: &mut String, cursor: &mut usize, key: KeyEvent, limit: usize) -> 
     Ok(())
 }
 
+// Events are immutable. Keep one visible page, bounded by the terminal size.
+struct ReportPage {
+    id: i64,
+    theme: Theme,
+    scroll: u16,
+    cells: Buffer,
+}
+
 #[derive(Default)]
 struct App {
+    report: Option<ReportPage>,
     workspace: Workspace,
     capacity: crate::store::Capacity,
     palette: Option<Palette>,
@@ -96,6 +105,7 @@ struct App {
     unread: usize,
     rows: Vec<Value>,
     list: ListState,
+    board_cursor: Option<i64>,
     history: Vec<Value>,
     event: Value,
     scroll: u16,
@@ -169,6 +179,10 @@ impl App {
     }
 
     async fn refresh(&mut self, client: &Client<'_>) -> Result<()> {
+        self.refresh_since(client, None).await
+    }
+
+    async fn refresh_since(&mut self, client: &Client<'_>, since: Option<i64>) -> Result<()> {
         if let Some(monitor) = &mut self.live {
             monitor.refresh(client).await?;
             return Ok(());
@@ -176,6 +190,7 @@ impl App {
         let data: workspace::Snapshot = serde_json::from_value(
             client
                 .call(Command::Workspace {
+                    since,
                     tab: self.tab,
                     scope: self.workspace.scope.clone(),
                 })
@@ -184,7 +199,9 @@ impl App {
         self.unread = data.unread;
         self.capacity = data.capacity;
         self.workspace.update(data.groups);
-        self.replace(data.rows);
+        self.board_cursor = data.cursor;
+        let Some(rows) = data.rows else { return Ok(()) };
+        self.replace(rows);
         self.preview(client).await
     }
 
@@ -197,7 +214,17 @@ impl App {
             let latest = self
                 .event_index()
                 .is_none_or(|i| i + 1 == self.history.len());
-            self.history = client.list(Command::History { task: key }).await?;
+            let after = self
+                .history
+                .last()
+                .and_then(|e| e["event_id"].as_i64())
+                .unwrap_or(0);
+            let tail = client.list(Command::History { task: key, after }).await?;
+            // Older daemons ignore the cursor and return a complete history.
+            self.history.extend(
+                tail.into_iter()
+                    .filter(|e| e["event_id"].as_i64().is_some_and(|id| id > after)),
+            );
             if !latest {
                 return Ok(());
             }
@@ -705,7 +732,7 @@ async fn event_loop(
             n = updates.read(&mut signals) => {
                 if n? == 0 { break; }
                 screen.invalidate();
-                app.refresh(client).await?;
+                app.refresh_since(client, app.board_cursor).await?;
                 continue;
             }
             _ = async {
@@ -1127,6 +1154,20 @@ impl App {
         }
         let inner = border.inner(area);
         self.preview_height = inner.height;
+        f.render_widget(border, area);
+        let event_id = self.event["event_id"].as_i64();
+        if let Some(page) = &self.report
+            && event_id == Some(page.id)
+            && page.theme == theme
+            && page.scroll == self.scroll
+            && page.cells.area == inner
+        {
+            let target = f.buffer_mut();
+            for pos in inner.positions() {
+                target[pos].clone_from(&page.cells[pos]);
+            }
+            return;
+        }
         let text = clean(self.event["body"].as_str().unwrap_or_default());
         let options = tui_markdown::Options::new(theme).table_width(inner.width);
         lines.extend(tui_markdown::from_str_with_options(&text, &options).lines);
@@ -1135,8 +1176,20 @@ impl App {
             .line_count(inner.width)
             .saturating_sub(inner.height.into());
         self.scroll = self.scroll.min(u16::try_from(max).unwrap_or(u16::MAX));
-        f.render_widget(border, area);
         f.render_widget(view.scroll((self.scroll, 0)), inner);
+        self.report = event_id.map(|id| {
+            let mut cells = Buffer::empty(inner);
+            let frame = f.buffer_mut();
+            for pos in inner.positions() {
+                cells[pos].clone_from(&frame[pos]);
+            }
+            ReportPage {
+                id,
+                theme,
+                scroll: self.scroll,
+                cells,
+            }
+        });
     }
 }
 
@@ -1578,6 +1631,24 @@ for π",
         assert_eq!(Theme::load(home.path()).name, "Nord");
         app.switch(1);
         assert_eq!(app.theme.name, "Nord");
+    }
+
+    #[test]
+    fn unchanged_report_reuses_visible_cells_until_event_or_layout_changes() {
+        let mut app = App::default();
+        app.replace(vec![
+            json!({"task_id":1,"title":"Review","state":"submitted"}),
+        ]);
+        app.event = json!({"event_id":1,"body":"**Original**"});
+        let first = screen(&mut app, 108, 22);
+        let before = app.report.as_ref().unwrap().cells.content.as_ptr();
+        assert_eq!(screen(&mut app, 108, 22), first);
+        assert_eq!(app.report.as_ref().unwrap().cells.content.as_ptr(), before);
+        app.event = json!({"event_id":2,"body":"**Revised**"});
+        assert!(screen(&mut app, 108, 22).contains("Revised"));
+        app.theme = terminal_theme();
+        assert!(screen(&mut app, 72, 24).contains("Revised"));
+        assert_eq!(app.report.unwrap().theme, terminal_theme());
     }
 
     #[test]

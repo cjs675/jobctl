@@ -35,7 +35,8 @@ impl Preferences {
 
 #[derive(Deserialize)]
 pub(super) struct Snapshot {
-    pub rows: Vec<Value>,
+    pub rows: Option<Vec<Value>>,
+    pub cursor: Option<i64>,
     pub unread: usize,
     pub groups: Vec<Group>,
     pub capacity: crate::store::Capacity,
