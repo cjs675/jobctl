@@ -95,7 +95,7 @@ For automated callers, use [`--request-id ID`](/lifecycle#prevent-duplicate-requ
 
 ## Monitoring and search
 
-**Unreleased on `main`.** Use [`attach TASK [--snapshot]`](/lifecycle#attach-to-a-worker) to follow one worker attempt and [`conflicts [--repo DIR] [--watch]`](/review#check-for-overlapping-edits) to compare open worktrees. Both support JSON Lines with `--json`.
+**New in v0.5.0.** Use [`attach TASK [--snapshot]`](/lifecycle#attach-to-a-worker) to follow one worker attempt and [`conflicts [--repo DIR] [--watch]`](/review#check-for-overlapping-edits) to compare open worktrees. Both support JSON Lines with `--json`.
 
 | Command | Returns or changes |
 | --- | --- |
@@ -139,7 +139,7 @@ Checks only run on explicit request. Review the target repository's commands and
 
 ### Task dependencies
 
-**Unreleased on `main`.** Use `--after` to schedule a project role behind one or more existing tasks. For example, if tasks 1 and 2 implement the API and UI, schedule the integration tests before merging either branch.
+**New in v0.5.0.** Use `--after` to schedule a project role behind one or more existing tasks. For example, if tasks 1 and 2 implement the API and UI, schedule the integration tests before merging either branch.
 
 ```sh
 jobctl run builder "Test pagination end to end" --after 1,2
@@ -159,7 +159,7 @@ To withdraw a waiting launch, run `jobctl cancel 3`. This removes its prerequisi
 
 ### Automatic verification
 
-**Unreleased on `main`.** Finish active work and stop the old daemon before upgrading. The first start [backs up the database](/install#automatic-pre-migration-backups) and migrates to schema 12. The v0.4.0 binary cannot open schema 12.
+**New in v0.5.0.** Finish active work and stop the old daemon before upgrading. The first start [backs up the database](/install#automatic-pre-migration-backups) and migrates to schema 12. The v0.4.0 binary cannot open schema 12.
 
 To check each submission from the builder above, replace the existing verification section in `jobctl.toml` with this one.
 

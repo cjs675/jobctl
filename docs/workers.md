@@ -40,8 +40,8 @@ A Git worktree separates edits but does not restrict tool access. Review the wor
 
 ## Copilot permissions
 
-**Released v0.4.0** passes `--allow-all-tools` and `--allow-all-paths` on every Copilot turn. This allows access outside the task worktree.
+**v0.4.0** passes `--allow-all-tools` and `--allow-all-paths` on every Copilot turn. This allows access outside the task worktree.
 
-**Unreleased on `main`**, jobctl uses Copilot’s configured permissions by default. A resumed turn must report the saved session ID in the resume event or the result. A missing or conflicting ID fails the turn. Inspect the worktree and session before retrying.
+In **v0.5.0**, jobctl uses Copilot’s configured permissions by default. A resumed turn must report the saved session ID in the resume event or the result. A missing or conflicting ID fails the turn. Inspect the worktree and session before retrying.
 
 To grant broad access for trusted work, stop the idle daemon and run `jobctl serve --copilot-allow-all-tools-and-paths` in a dedicated terminal. This applies to **every Copilot turn** handled by that daemon, including retries and follow-ups across projects. Check the setting with `jobctl doctor` in another terminal. To remove the grants, stop the idle daemon and restart normally. Automatic starts omit both flags.

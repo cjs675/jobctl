@@ -15,9 +15,11 @@ import { docs, github, release } from '../project';
   <a href={github + '/releases/tag/' + release}>View release on GitHub ↗</a>
   <h2>New in · {release}</h2>
   <ul>
-    <li><a href={docs + '/model-picker'}>Pick a model</a> from saved worker profiles before dispatch.</li>
-    <li><a href={docs + '/lifecycle'}>Inspect, cancel and retry turns</a> and compare timing and reported costs.</li>
-    <li><a href={docs + '/review'}>Review diffs and run tests</a> before integrating the exact commit you approved.</li>
+    <li><a href={docs + '/lifecycle#attach-to-a-worker'}>Follow a worker</a> with <code>jobctl attach</code> while it works.</li>
+    <li><a href={docs + '/review#check-for-overlapping-edits'}>Spot overlapping edits</a> across worker checkouts before merging.</li>
+    <li><a href={docs + '/cli#task-dependencies'}>Schedule dependent tasks</a> to start after their prerequisites are approved and integrated.</li>
+    <li><a href={docs + '/cli#automatic-verification'}>Run project checks automatically</a> and optionally let workers repair failures.</li>
+    <li>Copilot now uses its configured permissions by default and verifies the session when resuming.</li>
   </ul>
   <p>{release} changes the database schema. The first start automatically backs up the database before migrating, and blocks the migration if the backup fails. <a href={docs + '/lifecycle'}>Read the upgrade notes ↗</a></p>
 </Editor>

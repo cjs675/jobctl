@@ -59,7 +59,7 @@ The preference is saved in `$JOBCTL_HOME/auto-update`. Run `jobctl update --auto
 The [GitHub Container Registry image](https://github.com/users/cjs675/packages/container/package/jobctl) includes jobctl and Git for Linux on AMD64 and ARM64. Docker selects the architecture. Pin a release for repeatable installs or use `latest` for the current stable release.
 
 ```sh
-image=ghcr.io/cjs675/jobctl:0.4.0
+image=ghcr.io/cjs675/jobctl:0.5.0
 docker pull "$image"
 docker run --rm "$image" --version
 docker run --rm --init -it "$image"
@@ -105,7 +105,7 @@ The prebuilt Linux binaries require **glibc 2.39 or newer**. On older systems or
 Starting with v0.3.0, download the package for your system and `SHA256SUMS` from the same [GitHub release](https://github.com/cjs675/jobctl/releases/latest) into a fresh directory. Open that directory and set `version` to the release number without the leading `v`.
 
 ```sh
-version=0.4.0
+version=0.5.0
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
@@ -157,7 +157,7 @@ Use the Linux archive inside [WSL 2](https://learn.microsoft.com/en-us/windows/w
 Open the download directory. Set `pkg` to your archive name without `.tar.gz`. This example uses Linux on x86_64.
 
 ```sh
-pkg=jobctl-v0.4.0-linux-x86_64
+pkg=jobctl-v0.5.0-linux-x86_64
 awk -v file="$pkg.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c -
 ```
 

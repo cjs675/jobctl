@@ -4,7 +4,7 @@ description: "Find a quiet worker, stop a turn, recover safely and measure the w
 ---
 
 <Note>
-  These features are new in v0.4. Before upgrading an existing home, finish active work and stop the old daemon. The first start automatically snapshots the database to `backups/` in that home, then migrates SQLite to schema 10; a failed snapshot blocks the migration. Older binaries cannot open that database. See [automatic pre-migration backups](/install#automatic-pre-migration-backups) to restore a snapshot.
+  Before upgrading an existing home to v0.5.0, finish active work and stop the old daemon. The first start automatically snapshots the database to `backups/` in that home, then migrates SQLite to schema 12. A failed snapshot blocks the migration. Older binaries cannot open that database. See [automatic pre-migration backups](/install#automatic-pre-migration-backups) to restore a snapshot.
 </Note>
 
 ## Monitor daemon performance
@@ -31,7 +31,7 @@ In **Runs**, press **Enter** for a snapshot and **r** to refresh. A quiet turn h
 
 ## Attach to a worker
 
-**Unreleased on `main`.** Once preparation starts, the task lead or worker can run `jobctl attach 1` to see recent output and follow that attempt until it ends. Press **Ctrl+C** to detach while work continues. Run the command again for a retry or revision.
+**New in v0.5.0.** Once preparation starts, the task lead or worker can run `jobctl attach 1` to see recent output and follow that attempt until it ends. Press **Ctrl+C** to detach while work continues. Run the command again for a retry or revision.
 
 Use `jobctl attach 1 --snapshot --json` for a one-time read. Piped output also uses JSON Lines. Each record includes `task_id`, `attempt`, `seq`, `kind`, `text` and `truncated`. Gaps in sequence numbers indicate missed records.
 

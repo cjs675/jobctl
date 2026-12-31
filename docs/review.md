@@ -56,7 +56,7 @@ In the dashboard, **D** opens a snapshot. Scroll with **j/k**, PgUp or PgDn. For
 
 ## Check for overlapping edits
 
-**Unreleased on `main`.** Run `jobctl conflicts` in the repository you dispatched from, or pass `--repo DIR`. Use `jobctl conflicts --watch` to repeat the scan every two seconds and print only changed reports. Press **Ctrl+C** to stop.
+**New in v0.5.0.** Run `jobctl conflicts` in the repository you dispatched from, or pass `--repo DIR`. Use `jobctl conflicts --watch` to repeat the scan every two seconds and print only changed reports. Press **Ctrl+C** to stop.
 
 The scan compares each unapproved worker checkout with its dispatch commit, including committed, staged, unstaged and non-ignored untracked files. It leaves the index and working copies untouched. Check `skipped` in the JSON report for unavailable worktrees.
 

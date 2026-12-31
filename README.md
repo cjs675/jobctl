@@ -52,7 +52,7 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 | :--- | :--- | :--- |
 | macOS | Apple Silicon, Intel | Homebrew or [release archive](https://github.com/cjs675/jobctl/releases/latest) |
 | Linux | x86_64, ARM64 | Homebrew, [APT, DNF or pacman](https://docs.jobctl.systems/install#linux-package-managers) |
-| Docker | Linux AMD64, ARM64 | [`ghcr.io/cjs675/jobctl:0.4.0`](https://docs.jobctl.systems/install#run-with-docker) |
+| Docker | Linux AMD64, ARM64 | [`ghcr.io/cjs675/jobctl:0.5.0`](https://docs.jobctl.systems/install#run-with-docker) |
 | Windows | WSL 2 (unverified) | [Linux setup](https://docs.jobctl.systems/install#windows) inside WSL |
 
 Prebuilt Linux binaries require glibc 2.39 or newer. The pacman package is x86_64 only. For older systems, [build from source](https://docs.jobctl.systems/install#build-from-source).
@@ -71,27 +71,24 @@ jobctl keeps unread deliveries, per-worker counts and project timelines indexed.
 
 ## Releases and upgrades
 
-### v0.5.0 on `main` (unreleased)
+### [v0.5.0](https://github.com/cjs675/jobctl/releases/latest) · Stable release
 
 - [Follow live worker output](docs/lifecycle.md#attach-to-a-worker) with `jobctl attach 1`. Add `--snapshot` to read recent output once.
 - Run `jobctl conflicts --watch` from the dispatch repository to [spot overlapping edits](docs/review.md#check-for-overlapping-edits) before review.
 - Run `jobctl run builder "Implement pagination" --auto-verify` with a trusted [project verification plan](docs/cli.md#automatic-verification). Checks run before review. Set `verify.max_retries` to allow paid repairs in the same session. The default is zero.
 - Schedule [dependent tasks](docs/cli.md#task-dependencies) with `jobctl run builder "Test pagination" --after 1,2`. Check `jobctl waiting` to see what still needs approval and integration.
-- **Upgrade note** — Finish active work and stop the daemon before trying `main`. It [backs up the database](docs/install.md#automatic-pre-migration-backups) and migrates to schema 12. Released v0.4.0 uses schema 10 and cannot open the upgraded database.
 - After a restart with lower [worker limits](docs/cli.md#worker-limits), the daemon monitors all active turns immediately. You can cancel any of them while queued work waits for capacity.
 - Copilot must confirm its session ID before jobctl accepts a resumed reply. The daemon now leaves [Copilot permissions](docs/workers.md#copilot-permissions) at their configured defaults unless you explicitly grant all tools and paths. **v0.4.0 grants both automatically.**
 
-### Stable release
+> [!WARNING]
+> Finish active work and run `jobctl daemon stop` before upgrading. The first v0.5.0 start [backs up the database](docs/install.md#automatic-pre-migration-backups) before migrating to schema 12. A failed backup blocks migration. To return to v0.4.0, restore the schema 10 backup.
+
+### Also available since v0.4.0
 
 - Press **U** or run `jobctl update` to [check for stable releases](docs/install.md#check-for-updates). Homebrew users can install now or opt into updates on idle shutdown.
 - `jobctl doctor` checks Git, workers, project settings and database health.
 - `jobctl perf --watch` shows queue pressure, resource use and recent latency. Stats run on a separate SQLite reader with indexes for weekly and project reports.
 - `jobctl gc` [previews reclaimable worktree space](docs/review.md#retire-a-worktree). Removal requires a task ID and confirmation.
-
-[**v0.4.0**](https://github.com/cjs675/jobctl/releases/latest) is the stable release. It adds [TOML project roles](docs/cli.md#project-worker-roles), [MCP support](docs/cli.md#connect-an-mcp-client), [telemetry and worker stats](docs/lifecycle.md), [integration checks across approved branches](docs/review.md#combine-parallel-branches), and [in-app updates](docs/install.md#check-for-updates).
-
-> [!WARNING]
-> Upgrading an existing home to v0.4: finish active work and stop the daemon. The first start automatically snapshots the database to `backups/` in that home (private `0700`/`0600`, WAL included, verified before use), blocks the migration if the snapshot fails, then migrates to schema 10. Older versions cannot reopen the migrated database — restore a snapshot manually to go back (see [Install](docs/install.md)).
 
 ---
 
