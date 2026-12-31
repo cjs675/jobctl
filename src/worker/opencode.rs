@@ -78,6 +78,8 @@ impl Run {
         // Reads are safe to retry. Never resend a prompt on a transport error.
         let mut failures = 0;
         let mut last = None;
+        let mut can_wait = true;
+        let mut delay = Duration::from_millis(150);
         loop {
             let path = format!("/api/session/{}/message?order=desc&limit=100", self.session);
             match self.api(&path, None).await {
@@ -90,6 +92,7 @@ impl Run {
                     if last.as_ref() != Some(&marker) {
                         self.heartbeat(tx).await?;
                         last = Some(marker);
+                        delay = Duration::from_millis(150);
                     }
                     if let Some(result) = completed(&data, &self.prompt_id)? {
                         return Ok(result);
@@ -98,7 +101,27 @@ impl Run {
                 Err(e) if failures >= 2 => return Err(e),
                 Err(_) => failures += 1,
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            // A successful wait is a wakeup, never proof of completion. Always
+            // recheck the original prompt, including after a daemon restart.
+            if can_wait && failures == 0 {
+                let path = format!("/api/experimental/session/{}/wait", self.session);
+                let mut wait = Command::new("opencode");
+                wait.current_dir(&self.tree)
+                    .kill_on_drop(true)
+                    .args(["api", "POST", &path, "--data", "{}"]);
+                match timeout(Duration::from_secs(5), wait.output()).await {
+                    // Periodically refresh the activity marker on long turns.
+                    Err(_) => continue,
+                    Ok(Ok(out)) if out.status.success() => {
+                        // An idle session can precede visibility of its final message.
+                        can_wait = false;
+                        continue;
+                    }
+                    _ => can_wait = false,
+                }
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(2));
         }
     }
 

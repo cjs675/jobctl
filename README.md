@@ -35,7 +35,7 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 
 ## Features
 
-- **Mix agents.** Choose from [eight backends](https://docs.jobctl.systems/workers), including Codex, Claude Code and OpenCode.
+- **Mix agents.** Choose from [eight backends](https://docs.jobctl.systems/workers), including Codex, Claude Code and OpenCode. On `main`, jobctl can [wake when OpenCode finishes](docs/workers.md).
 - **Separate edits.** Each dispatched task gets its own branch and [Git worktree](https://docs.jobctl.systems/worktrees).
 - **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard).
 - **Searchable history.** Find past decisions with `jobctl recall`, even after a restart.

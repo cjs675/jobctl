@@ -27,6 +27,8 @@ Use the returned task ID. Replace `amp` with any backend below and adapt or drop
 
 Omit `--model` to use the CLI’s configured default. Each CLI manages its own credentials. jobctl never adds flags to skip permissions. In noninteractive sessions, commands requiring approval can fail. Inspect the worktree for uncommitted edits even after a successful reply.
 
+On the development branch, jobctl waits for an active OpenCode session to become idle, then verifies the reply against the original prompt. If the experimental wait endpoint is unavailable, jobctl polls with delays from 150 ms to two seconds. Switching to polling never resends a prompt.
+
 Run `claude --help`, `hermes chat --help` or `amp --help` in the daemon’s environment before first use. Older Hermes builds may lack the required streaming or worktree flags. Amp modes can change the model, tools and prompt together. The mode is set when the thread is created. Amp stores thread history with its service even when the executor is local.
 
 For Pi and Oh My Pi, install the corresponding CLI on the daemon’s PATH and configure a provider in that CLI. Tested with Pi 1.12.0 and OMP 19.9.1. jobctl checks the reported worktree and session ID, waits for Pi’s `agent_settled` or OMP’s terminal `agent_end`, and extracts text from the final assistant message. Keep the saved session available for `answer` and `revise`.

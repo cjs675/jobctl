@@ -385,6 +385,34 @@ fn parallel_dispatch_routes_questions_and_failures() {
 }
 
 #[test]
+fn opencode_wait_and_fallback_never_resend_prompts() {
+    let dir = home();
+    let h = dir.path();
+    fixture(h);
+    let _server = start(h);
+    for (id, title) in [("1", "Wait"), ("2", "Legacy Wait")] {
+        let tree = dispatch(h, id, title);
+        for _ in 0..100 {
+            if tree.join(".waiting").exists() {
+                break;
+            }
+            sleep(Duration::from_millis(30));
+        }
+        assert!(tree.join(".waiting").exists(), "expected a session wait");
+        assert_eq!(run(h, &["runs", id])[0]["phase"], "watching");
+        std::fs::write(tree.join(".finish"), "").unwrap();
+        wait_phase(h, id, "submitted");
+        assert_eq!(
+            std::fs::read_to_string(tree.join(".prompts"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn restart_watches_without_resending() {
     let dir = home();
     let h = dir.path();

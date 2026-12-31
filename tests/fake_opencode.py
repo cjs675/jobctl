@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sys
+import time
 
 assert sys.argv[1] == "api"
 method, route = sys.argv[2:4]
@@ -18,6 +19,16 @@ elif route == f"/api/session/{session}/interrupt":
     assert method == "POST"
     Path(".interrupted").touch()
     data = True
+elif route == f"/api/experimental/session/{session}/wait":
+    assert method == "POST"
+    Path(".waiting").touch()
+    if "Legacy Wait" in Path(".prompts").read_text():
+        sys.exit(1)
+    for _ in range(500):
+        if Path(".finish").exists():
+            sys.exit(0)  # HTTP 204
+        time.sleep(0.01)
+    sys.exit(1)
 elif route == f"/api/session/{session}/prompt":
     assert Path(".session").exists()
     with Path(".prompts").open("a") as out:
