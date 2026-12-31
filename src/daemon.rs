@@ -67,7 +67,7 @@ pub async fn call(home: &Path, request: Request) -> Result<Value> {
     .await
     .context("daemon response timed out. Check `jobctl board` before retrying.")?
     .with_context(|| match request.command {
-        Command::Dispatch { .. } => {
+        Command::Dispatch { .. } | Command::Launch { .. } => {
             "dispatch response lost. Check `jobctl runs` and restart outdated daemons before retrying."
         }
         _ => "daemon connection lost",
@@ -123,6 +123,7 @@ pub async fn serve(home: &Path) -> Result<()> {
                         && matches!(
                             request.command,
                             Command::Dispatch { .. }
+                                | Command::Launch { .. }
                                 | Command::Answer { .. }
                                 | Command::Revise { .. }
                         )
@@ -135,7 +136,7 @@ pub async fn serve(home: &Path) -> Result<()> {
                     if result.is_ok()
                         && matches!(
                             request.command,
-                            Command::Assign { .. }
+                            Command::Assign(_)
                                 | Command::Start { .. }
                                 | Command::Ask { .. }
                                 | Command::Answer { .. }
@@ -143,6 +144,7 @@ pub async fn serve(home: &Path) -> Result<()> {
                                 | Command::Revise { .. }
                                 | Command::Approve { .. }
                                 | Command::Dispatch { .. }
+                                | Command::Launch { .. }
                         )
                     {
                         updates.send_replace(());

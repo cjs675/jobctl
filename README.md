@@ -20,6 +20,8 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 | Key | Action |
 | --- | --- |
 | `1` / `2` / `3`, Tab | Switch between Board, Inbox and Runs |
+| `n` on Board | Create a task and launch it in a new worktree |
+| `d` on Board | Dispatch the selected assignment as its lead |
 | ↑ / ↓ or `k` / `j` | Select a row |
 | ← / → | Browse the selected task’s event history on Board |
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
@@ -29,6 +31,16 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 | `r`, `q` | Refresh or quit |
 
 One-shot commands like `jobctl board` print compact summaries in a terminal. Pipe stdout or add `--json` for structured output. Without a subcommand, redirected output defaults to the board. Runtime errors go to stderr and return a nonzero exit code.
+
+### Launch from the Board
+
+Press **n**, type a title and press **Enter** to review. By default, jobctl uses the current Git repository, the repository directory name as the project, OpenCode with its configured model and the worker label `opencode-worker`.
+
+- Use Tab, Shift+Tab or ↑ / ↓ to move between fields. On Backend, use ← / → to cycle through the eight worker CLIs. The default worker label follows the backend. Enter a custom label to route its inbox separately.
+- Set a repository path to target another checkout. Optionally enter a model or attach a Markdown spec. Relative paths start in the directory where you opened the dashboard. Ctrl+U clears the focused field.
+- Press **d** on an existing assigned task to choose its repository, backend and model. Its original assignment and spec stay intact.
+- Review the repository root and base commit. **y** queues the worktree and starts the worker, which can consume model credits. Esc returns to editing, then Esc cancels. If HEAD changes during review, review the new commit before launching.
+- The Board selects the queued task. Press **3** for the worktree path and branch. The daemon records a new assignment and its queue entry together. A worker failure after queueing leaves the task blocked for review.
 
 ### Themes
 

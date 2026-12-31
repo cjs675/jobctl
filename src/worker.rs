@@ -1,5 +1,5 @@
 use crate::daemon::{Envelope, Mailbox};
-use crate::{Command as Action, Request, store::Store};
+use crate::{DispatchOptions, store::Store};
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -64,7 +64,7 @@ pub enum Backend {
 }
 
 impl Backend {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Opencode => "opencode",
             Self::Agy => "agy",
@@ -107,17 +107,33 @@ pub enum Progress {
     Failed(String),
 }
 
-pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
-    let Action::Dispatch {
-        task,
+impl DispatchOptions {
+    pub(crate) fn validate_model(&self) -> Result<()> {
+        if let Some(m) = &self.model {
+            ensure!(
+                !m.trim().is_empty() && !m.starts_with('-') && !m.contains(char::is_control),
+                "invalid worker model"
+            );
+            if self.backend == Backend::Opencode {
+                opencode::parse_model(m)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn dispatch(
+    tx: &Transaction<'_>,
+    actor: &str,
+    task: i64,
+    options: &DispatchOptions,
+) -> Result<Value> {
+    let DispatchOptions {
         repo,
         backend,
         model,
         base,
-    } = &req.command
-    else {
-        unreachable!()
-    };
+    } = options;
     let (lead, worker, state, input): (String, String, String, i64) = tx
         .query_row(
             "SELECT lead,worker,state,e.id FROM tasks JOIN events e ON e.task_id=tasks.id
@@ -128,7 +144,7 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
         .optional()?
         .with_context(|| format!("task {task} not found. Check `jobctl board`."))?;
     ensure!(
-        req.actor == lead,
+        actor == lead,
         "only {lead} can dispatch task {task}. Check --as."
     );
     ensure!(
@@ -141,15 +157,7 @@ pub fn dispatch(tx: &Transaction<'_>, req: &Request) -> Result<Value> {
             && base.bytes().all(|b| b.is_ascii_hexdigit()),
         "invalid repository or commit"
     );
-    if let Some(m) = model {
-        ensure!(
-            !m.trim().is_empty() && !m.starts_with('-') && !m.contains(char::is_control),
-            "invalid worker model"
-        );
-        if *backend == Backend::Opencode {
-            opencode::parse_model(m)?;
-        }
-    }
+    options.validate_model()?;
     let suffix: String = tx.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0))?;
     let name = format!("jobctl-{task}-{suffix}");
     let tree = repo

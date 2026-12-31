@@ -1,4 +1,4 @@
-use crate::{Command, MAX_BODY, Request};
+use crate::{Assignment, Command, MAX_BODY, Request};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde_json::{Value, json};
@@ -98,11 +98,7 @@ impl Store {
             }
             _ => {
                 let tx = self.0.transaction()?;
-                let result = if matches!(command, Dispatch { .. }) {
-                    crate::worker::dispatch(&tx,request)?
-                } else {
-                    apply(&tx,actor,command)?
-                };
+                let result = apply(&tx, actor, command)?;
                 tx.commit()?;
                 Ok(result)
             }
@@ -147,13 +143,15 @@ fn document(summary: &str, attachment: &Option<String>) -> Result<String> {
 
 fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
     use Command::*;
-    let (id, kind, state, recipient, body) = if let Assign {
-        project,
-        worker,
-        title,
-        spec,
-    } = c
+    let (id, kind, state, recipient, body) = if let Assign(assignment) | Launch { assignment, .. } =
+        c
     {
+        let Assignment {
+            project,
+            worker,
+            title,
+            spec,
+        } = assignment;
         label(project)?;
         label(worker)?;
         ensure!(worker != actor, "select a different worker");
@@ -171,6 +169,9 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         )
     } else {
         let (id, by_worker, from, to, kind, body) = match c {
+            Dispatch { task, options } => {
+                return crate::worker::dispatch(tx, actor, *task, options);
+            }
             Start { task } => (
                 *task,
                 true,
@@ -257,6 +258,9 @@ fn apply(tx: &Transaction, actor: &str, c: &Command) -> Result<Value> {
         "INSERT INTO events(task_id,kind,sender,recipient,body) VALUES(?,?,?,?,?)",
         params![id, kind, actor, recipient, body],
     )?;
+    if let Launch { options, .. } = c {
+        return crate::worker::dispatch(tx, actor, id, options);
+    }
     let event_id = tx.last_insert_rowid();
     if matches!(c, Answer { .. } | Revise { .. }) {
         tx.execute("UPDATE runs SET phase='queued',prompt_id='msg_'||lower(hex(randomblob(16))),

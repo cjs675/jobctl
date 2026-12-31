@@ -687,3 +687,57 @@ fn schema_upgrade_preserves_cli_routes_and_constraints() {
             .is_err()
     );
 }
+
+#[test]
+fn launch_is_atomic_and_routes_the_spec_to_a_worktree() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+    };
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let repo = h.join("repo").canonicalize().unwrap();
+    let base = Command::new("git")
+        .current_dir(&repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap()
+        .stdout;
+    let send = |model: &str| {
+        let req = serde_json::json!({
+            "actor":"codex",
+            "command":{"launch":{
+                "assignment":{"project":"sample","worker":"a","title":"Check storage","spec":"Verify cache"},
+                "options":{"repo":repo,"base":String::from_utf8_lossy(&base).trim(),"backend":"pi","model":model}
+            }}
+        });
+        let mut sock = UnixStream::connect(h.join("jobctl.sock")).unwrap();
+        let data = serde_json::to_vec(&req).unwrap();
+        sock.write_all(&(data.len() as u32).to_be_bytes()).unwrap();
+        sock.write_all(&data).unwrap();
+        let mut len = [0; 4];
+        sock.read_exact(&mut len).unwrap();
+        let mut buf = vec![0; u32::from_be_bytes(len) as usize];
+        sock.read_exact(&mut buf).unwrap();
+        serde_json::from_slice::<Result<Value, String>>(&buf).unwrap()
+    };
+    assert!(send("-bad").unwrap_err().contains("invalid worker model"));
+    assert_eq!(run(h, &["board"]), serde_json::json!([]));
+    assert_eq!(run(h, &["runs"]), serde_json::json!([]));
+    assert_eq!(run(h, &["--as", "a", "inbox"]), serde_json::json!([]));
+    let queued = send("tiny").unwrap();
+    assert_eq!(queued["task_id"], 1);
+    wait_phase(h, "1", "submitted");
+    let tree = Path::new(queued["worktree"].as_str().unwrap());
+    assert_ne!(tree, repo);
+    assert!(tree.join(".git").is_file());
+    assert!(
+        std::fs::read_to_string(tree.join(".prompts"))
+            .unwrap()
+            .contains("Verify cache")
+    );
+    assert_eq!(run(h, &["runs", "1"])[0]["backend"], "pi");
+    assert_eq!(run(h, &["history", "1"])[1]["kind"], "dispatched");
+}

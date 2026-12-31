@@ -51,6 +51,58 @@ fn read_markdown(option: &str, path: &mut String) -> Result<()> {
     Ok(())
 }
 
+#[derive(clap::Args, Serialize, Deserialize)]
+struct Assignment {
+    project: String,
+    worker: String,
+    title: String,
+    #[arg(long, value_name = "FILE")]
+    spec: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize)]
+struct DispatchOptions {
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Worker CLI to launch
+    #[arg(
+        long,
+        visible_alias = "harness",
+        value_enum,
+        default_value = "opencode"
+    )]
+    #[serde(default)]
+    backend: worker::Backend,
+    /// Worker model (provider/model for OpenCode, Pi and OMP, agent mode for Amp)
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(skip)]
+    base: String,
+}
+
+impl DispatchOptions {
+    async fn resolve(&mut self) -> Result<()> {
+        let Self { repo, base, .. } = self;
+        let metadata = repo.metadata().map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => anyhow::anyhow!(
+                "--repo '{}' does not exist. Check the path.",
+                repo.display()
+            ),
+            _ => anyhow::anyhow!("cannot access --repo '{}': {e}", repo.display()),
+        })?;
+        ensure!(
+            metadata.is_dir(),
+            "--repo '{}' must be a directory.",
+            repo.display()
+        );
+        *repo = PathBuf::from(worker::git(repo, &["rev-parse", "--show-toplevel"]).await?)
+            .canonicalize()?;
+        *base = worker::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+
+        Ok(())
+    }
+}
+
 #[derive(Subcommand, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Command {
@@ -63,34 +115,21 @@ enum Command {
     /// Run the foreground daemon
     Serve,
     /// Create a task and send it to the named worker
-    Assign {
-        project: String,
-        worker: String,
-        title: String,
-        #[arg(long, value_name = "FILE")]
-        spec: Option<String>,
+    Assign(Assignment),
+    // Dashboard-only request. Older daemons reject this instead of partially assigning.
+    #[command(skip)]
+    Launch {
+        assignment: Assignment,
+        options: DispatchOptions,
     },
     /// Run an assigned task in a new session and Git worktree
     // Old daemons ignore unknown fields. A new wire tag prevents accidental OpenCode dispatch.
     #[serde(rename = "dispatch_v2", alias = "dispatch")]
     Dispatch {
         task: i64,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        /// Worker CLI to launch
-        #[arg(
-            long,
-            visible_alias = "harness",
-            value_enum,
-            default_value = "opencode"
-        )]
-        #[serde(default)]
-        backend: worker::Backend,
-        /// Worker model (provider/model for OpenCode, Pi and OMP, agent mode for Amp)
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(skip)]
-        base: String,
+        #[command(flatten)]
+        #[serde(flatten)]
+        options: DispatchOptions,
     },
     /// Inspect tracked worker sessions and worktrees
     Runs { task: Option<i64> },
@@ -173,29 +212,13 @@ async fn run() -> Result<()> {
     }
     ensure!(!actor.trim().is_empty(), "missing participant label");
     match &mut command {
-        Command::Assign {
+        Command::Assign(Assignment {
             spec: Some(path), ..
-        } => read_markdown("--spec", path)?,
+        }) => read_markdown("--spec", path)?,
         Command::Submit {
             report: Some(path), ..
         } => read_markdown("--report", path)?,
-        Command::Dispatch { repo, base, .. } => {
-            let metadata = repo.metadata().map_err(|e| match e.kind() {
-                io::ErrorKind::NotFound => anyhow::anyhow!(
-                    "--repo '{}' does not exist. Check the path.",
-                    repo.display()
-                ),
-                _ => anyhow::anyhow!("cannot access --repo '{}': {e}", repo.display()),
-            })?;
-            ensure!(
-                metadata.is_dir(),
-                "--repo '{}' must be a directory.",
-                repo.display()
-            );
-            *repo = PathBuf::from(worker::git(repo, &["rev-parse", "--show-toplevel"]).await?)
-                .canonicalize()?;
-            *base = worker::git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
-        }
+        Command::Dispatch { options, .. } => options.resolve().await?,
         _ => {}
     }
     let label = output::label(&command);

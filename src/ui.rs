@@ -1,3 +1,4 @@
+mod launch;
 mod picker;
 use crate::theme::Theme;
 use crate::{
@@ -6,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use launch::{Launcher, Outcome};
 use picker::Picker;
 use ratatui::{
     prelude::*,
@@ -23,6 +25,8 @@ const TABS: [&str; 3] = ["Board", "Inbox", "Runs"];
 struct App {
     theme: Theme,
     picker: Option<Picker>,
+    launcher: Option<Launcher>,
+    notice: Option<String>,
     tab: usize,
     unread: usize,
     rows: Vec<Value>,
@@ -137,6 +141,23 @@ impl App {
         if key.code == Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Ok(false);
         }
+        self.notice = None;
+        if let Some(launcher) = &mut self.launcher {
+            match launcher.input(client, key).await {
+                Outcome::Editing => (),
+                Outcome::Cancelled => self.launcher = None,
+                Outcome::Queued(id) => {
+                    self.switch(0);
+                    self.refresh(client).await?;
+                    if let Some(index) = self.rows.iter().position(|r| r["task_id"] == id) {
+                        self.select(index);
+                        self.preview(client).await?;
+                    }
+                    self.notice = Some(format!("Queued #{id}  ·  3 Runs for worktree"));
+                }
+            }
+            return Ok(true);
+        }
         if let Some(picker) = &mut self.picker {
             if picker.input(key.code, client.home, &mut self.theme) {
                 self.picker = None;
@@ -161,6 +182,21 @@ impl App {
         }
         match key.code {
             Char('q') => return Ok(false),
+            Char('n') if self.tab == 0 => {
+                self.launcher = Some(Launcher::default());
+                return Ok(true);
+            }
+            Char('d') if self.tab == 0 => {
+                match self
+                    .current()
+                    .context("Select an assigned task to dispatch")
+                    .and_then(|row| Launcher::existing(row, &client.actor))
+                {
+                    Ok(form) => self.launcher = Some(form),
+                    Err(err) => self.notice = Some(err.to_string()),
+                }
+                return Ok(true);
+            }
             Char('t') => {
                 self.picker = Some(Picker::new(self.theme));
                 return Ok(true);
@@ -259,15 +295,35 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
     app.refresh(&client).await?;
     let mut terminal = ratatui::try_init()?;
     let result = async {
+        crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)?;
         let mut refresh = Instant::now() + Duration::from_secs(2);
         loop {
             terminal.draw(|frame| app.draw(frame, &client.actor))?;
-            if event::poll(refresh.saturating_duration_since(Instant::now()))?
-                && let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-                && !app.input(&client, key).await?
-            {
-                break;
+            if event::poll(refresh.saturating_duration_since(Instant::now()))? {
+                match event::read()? {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        let size = terminal.size()?;
+                        if size.width < 42 || size.height < 13 {
+                            if matches!(key.code, KeyCode::Char('q') | KeyCode::Esc)
+                                || (key.code == KeyCode::Char('c')
+                                    && key.modifiers.contains(KeyModifiers::CONTROL))
+                            {
+                                break;
+                            }
+                        } else if !app.input(&client, key).await? {
+                            break;
+                        }
+                    }
+                    Event::Paste(text) => {
+                        if let Some(form) = &mut app.launcher {
+                            form.paste(&text);
+                        } else if app.editing {
+                            app.filter.extend(text.chars().filter(|c| !c.is_control()));
+                            app.refresh(&client).await?;
+                        }
+                    }
+                    _ => (),
+                }
             }
             if Instant::now() >= refresh {
                 app.refresh(&client).await?;
@@ -277,6 +333,7 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
         Ok(())
     }
     .await;
+    let _ = crossterm::execute!(std::io::stdout(), event::DisableBracketedPaste);
     ratatui::restore();
     result
 }
@@ -410,18 +467,32 @@ impl App {
             f.render_stateful_widget(list, left, &mut self.list);
         }
         self.detail(f, right, theme);
-        let extra = match self.tab {
-            0 => "←→ history",
-            1 => "a acknowledge",
-            _ => "r refresh",
+        let extra = if self.tab == 1 {
+            "a acknowledge"
+        } else {
+            "r refresh"
         };
-        let help = if let Some(picker) = &self.picker {
+        let help = if let Some(notice) = &self.notice {
+            notice.clone()
+        } else if self.launcher.as_ref().is_some_and(Launcher::reviewing) {
+            "Only committed files enter the worktree".to_string()
+        } else if self.launcher.is_some() {
+            "↑↓ field   ←→ edit / choose   Ctrl+U clear".to_string()
+        } else if let Some(picker) = &self.picker {
             picker
                 .preview()
                 .map(|t| format!("Preview  ·  {}", t.name))
                 .unwrap_or_default()
         } else if self.editing {
             "Type to filter   Enter apply   Esc clear".to_string()
+        } else if self.tab == 0 {
+            if area.width >= 105 {
+                "n new task   d dispatch   Tab switch   ↑↓ move   ←→ history   PgUp/Dn scroll   / find   t theme   q quit"
+            } else if area.width >= 62 {
+                "n new   d dispatch   Tab switch   / find   t theme   q quit"
+            } else {
+                "n new  d dispatch  / find  t theme  q quit"
+            }.to_string()
         } else if area.width < 52 {
             "↑↓ move   / find   t theme   q quit".to_owned()
         } else if area.width < 84 {
@@ -433,6 +504,9 @@ impl App {
         if let Some(picker) = &self.picker {
             picker.draw(f, self.theme);
         }
+        if let Some(form) = &mut self.launcher {
+            form.draw(f, theme);
+        }
     }
 
     fn detail(&mut self, f: &mut Frame, area: Rect, theme: Theme) {
@@ -441,9 +515,9 @@ impl App {
                 "Esc clears the filter."
             } else {
                 [
-                    "Assign work from another terminal with\njobctl assign PROJECT WORKER \"Task title\"",
+                    "Press n to launch a new task in its own Git worktree.",
                     "New messages will appear here automatically.",
-                    "Start a worker with\njobctl dispatch TASK --repo PATH",
+                    "Press 1 for Board, then n to create a task or d to dispatch an assignment.",
                 ][self.tab]
             };
             f.render_widget(
@@ -584,6 +658,78 @@ mod tests {
         let mut swatches = cells.iter().filter(|c| c.symbol() == "█").peekable();
         assert!(swatches.peek().is_some());
         assert!(swatches.all(|c| !c.modifier.contains(Modifier::REVERSED)));
+    }
+
+    #[tokio::test]
+    async fn board_launch_reviews_without_sending_and_preserves_drafts() {
+        use KeyCode::*;
+        let home = tempfile::tempdir().unwrap();
+        // No daemon is running. Opening, reviewing or cancelling must stay local.
+        let client = Client {
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut app = App {
+            theme: terminal_theme(),
+            ..App::default()
+        };
+        app.input(&client, key(Char('n'))).await.unwrap();
+        for (w, h) in [(132, 38), (42, 13)] {
+            let text = screen(&mut app, w, h);
+            assert!(text.contains("New worktree task") && text.contains("Enter review"));
+            assert!(text.contains("Spec file") && text.contains("opencode"));
+        }
+        app.input(&client, key(Enter)).await.unwrap();
+        assert!(screen(&mut app, 80, 24).contains("Enter a task title"));
+        app.launcher.as_mut().unwrap().paste("Audit é");
+        for code in [Backspace, Char('π'), Tab] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        app.launcher
+            .as_mut()
+            .unwrap()
+            .paste(env!("CARGO_MANIFEST_DIR"));
+        for code in [Tab, Right, Right, Enter, Enter] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        let review = screen(&mut app, 100, 28);
+        assert!(review.contains("Review launch") && review.contains("codex-worker"));
+        assert!(review.contains("Audit π") && review.contains("CLI default"));
+        let compact = screen(&mut app, 42, 13);
+        assert!(compact.contains("model credits") && compact.contains("y launch"));
+        app.input(&client, key(Esc)).await.unwrap();
+        assert!(screen(&mut app, 80, 24).contains("Audit π"));
+        app.input(&client, key(Esc)).await.unwrap();
+        assert!(app.launcher.is_none());
+    }
+
+    #[tokio::test]
+    async fn dispatch_only_targets_an_owned_assignment_and_survives_refresh() {
+        use KeyCode::*;
+        let home = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let mut app = App::default();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        for (state, lead) in [("submitted", "lead"), ("assigned", "other")] {
+            app.replace(vec![json!({"task_id":1,"state":state,"lead":lead})]);
+            app.input(&client, key(Char('d'))).await.unwrap();
+            assert!(app.launcher.is_none() && app.notice.is_some());
+        }
+        app.replace(vec![
+            json!({"task_id":2,"title":"Pinned","state":"assigned",
+                            "lead":"lead","worker":"worker-a","project":"demo"}),
+        ]);
+        app.input(&client, key(Char('d'))).await.unwrap();
+        app.replace(vec![json!({"task_id":3,"title":"Another task"})]);
+        let text = screen(&mut app, 80, 24);
+        assert!(text.contains("Dispatch task #2") && text.contains("Pinned"));
+        assert!(!text.contains("Spec file"));
+        app.input(&client, key(Esc)).await.unwrap();
+        assert_eq!(app.key(), Some(3));
     }
 
     #[test]
