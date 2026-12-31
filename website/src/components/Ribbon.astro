@@ -4,11 +4,9 @@ import Icon from './Icon.astro';
 ---
 <div class="banner">
   <svg viewBox="0 0 28 8" role="img" aria-label="jobctl" shape-rendering="crispEdges">
-    <defs><linearGradient id="type" x2="0" y2="1">
-      <stop stop-color="var(--accent)" /><stop offset="1" stop-color="var(--logo-end, var(--blue))" />
-    </linearGradient></defs>
-    <path fill="url(#type)" fill-rule="evenodd"
-      d="M2 0h1v1H2zM2 2h1v5H0V6h2z
+    <path fill="var(--accent)" d="M2 0h1v1H2z" />
+    <path fill="var(--bright)" fill-rule="evenodd"
+      d="M2 2h1v5H0V6h2z
       M6 2h2v1h1v2H8v1H6V5H5V3h1zm0 1v2h2V3z
       M11 0h1v2h2v1h1v2h-1v1h-3zm1 3v2h2V3z
       M18 2h2v1h-2v2h2v1h-2V5h-1V3h1z
@@ -19,14 +17,14 @@ import Icon from './Icon.astro';
 </div>
 <script src="../ribbon.ts"></script>
 <style>
-  .banner { display: flex; align-items: center; gap: 4%; margin: 0 0 26px; }
-  .banner > svg { width: min(41%, 340px); flex: none; }
-  canvas { width: 0; flex: 1; height: clamp(76px, 9vw, 128px); }
+  .banner { display: flex; align-items: center; gap: 5%; margin: 0 0 28px; }
+  .banner > svg { width: min(30%, 250px); flex: none; }
+  canvas { width: 0; flex: 1; height: clamp(80px, 9vw, 128px); }
   button { color: var(--muted); padding: 10px; margin-left: -3%; font-size: 14px; }
   button:not(.paused) :global(.icon:last-child), button.paused :global(.icon:first-child) { display: none; }
   @media (max-width: 620px) {
-    .banner > svg { width: 56%; }
-    .banner { margin-bottom: 16px; }
+    .banner > svg { width: 44%; }
+    .banner { margin-bottom: 22px; }
     button { padding: 6px; }
   }
 </style>

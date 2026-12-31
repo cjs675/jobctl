@@ -3,6 +3,7 @@ import Icon from './Icon.astro';
 import ThemePicker from './ThemePicker.astro';
 import { files, guides, links, github, docs, release } from '../project';
 import mono from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
+import display from '@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url';
 import '../themes.css';
 import '../styles.css';
 const themes = ['Gruvbox Light', 'Mint', 'Tokyo Night', 'Catppuccin Mocha', 'Dracula',
@@ -27,6 +28,7 @@ const description = 'Run coding agents in parallel, give each its own Git worktr
     <meta property="og:image:alt" content="The jobctl terminal dashboard with four tasks" />
     <link rel="icon" type="image/svg+xml" href="/mark.svg" />
     <link rel="preload" href={mono} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={display} as="font" type="font/woff2" crossorigin />
     <script define:vars={{ themes }}>
       try {
         const saved = localStorage.getItem('theme');

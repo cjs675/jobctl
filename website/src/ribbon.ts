@@ -12,23 +12,27 @@ function start(gl: WebGL2RenderingContext) {
     gl.attachShader(program, shader);
     gl.deleteShader(shader);
   }
+  const rows = 21;
   attach(gl.VERTEX_SHADER, `#version 300 es
     uniform float t, density, columns;
-    uniform vec3 accent, blue;
+    uniform vec3 accent, bright;
     out vec4 color;
     void main() {
-      float u = float(gl_VertexID / 13) / columns;
-      float s = float(gl_VertexID % 13) / 6. - 1.;
+      // Stagger neighboring rows so the ribbon stays stippled at narrow widths.
+      const int rows = ${rows};
+      float row = float(gl_VertexID % rows);
+      float u = (float(gl_VertexID / rows) + .5 * mod(row, 2.)) / columns;
+      float s = 2.*row / float(rows - 1) - 1.;
       float center = .43 * sin(8.*u - t) + .14 * cos(13.*u + .7*t);
       float twist = 9.8*u + .6*t;
       float bend = (1. - s*s) * .36;
       float z = s*cos(twist) - bend*sin(twist);
       float y = center + .42*(s*sin(twist) + bend*cos(twist))/(1.12 - z*.12);
       float fade = smoothstep(0., .16, min(u, 1.-u));
-      vec3 hue = mix(blue, accent, .5 + .5*cos(6.*u - t));
-      color = vec4(hue, (.6 + .38*z) * fade);
+      vec3 hue = mix(bright, accent, smoothstep(-.85,.75, .8*sin(6.*u - t*.3) + .55*s));
+      color = vec4(hue, (.58 + .32*z) * fade);
       gl_Position = vec4(2.*u - 1., y, 0., 1.);
-      gl_PointSize = density * (2.3 + z*.65);
+      gl_PointSize = density * (1.85 + z*.45);
     }`);
   attach(gl.FRAGMENT_SHADER, `#version 300 es
     precision mediump float;
@@ -52,11 +56,11 @@ function start(gl: WebGL2RenderingContext) {
   function draw() {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(time, elapsed);
-    gl.drawArrays(gl.POINTS, 0, (columns + 1) * 13);
+    gl.drawArrays(gl.POINTS, 0, (columns + 1) * rows);
   }
   function colors() {
     const css = getComputedStyle(canvas);
-    for (const name of ['accent', 'blue']) {
+    for (const name of ['accent', 'bright']) {
       const value = css.getPropertyValue('--' + name).trim();
       const rgb = value.slice(1).match(/../g)!.map(c => parseInt(c, 16) / 255);
       gl.uniform3fv(gl.getUniformLocation(program, name), rgb);
@@ -76,7 +80,7 @@ function start(gl: WebGL2RenderingContext) {
     const density = Math.min(window.devicePixelRatio, 2);
     canvas.width = Math.round(canvas.clientWidth * density);
     canvas.height = Math.round(canvas.clientHeight * density);
-    columns = Math.max(1, Math.round(canvas.clientWidth / 4));
+    columns = Math.max(1, Math.round(canvas.clientWidth / 3));
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform1f(gl.getUniformLocation(program, 'columns'), columns);
     gl.uniform1f(gl.getUniformLocation(program, 'density'), density);

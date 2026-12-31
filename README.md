@@ -33,7 +33,7 @@ Automatic dispatch uses your installed worker CLI and can spend model credits. [
 
 ## Website themes
 
-The [website](website/) opens in **Gruvbox Light**. Press **t** or select the palette icon to browse ten themes. Type to filter, use **↑** and **↓** to preview, then press **Enter** to save or **Esc** to cancel. You can also tap a theme to save it. Your browser remembers the choice separately from the terminal app.
+The [website](website/) opens in **Gruvbox Light**, with warm ivory surfaces, dark ink and a rust accent. Each theme preview shows the background, selection, text and two accent colors. Press **t** or select the palette icon to browse ten themes. Type to filter, use **↑** and **↓** to preview, then press **Enter** to save or **Esc** to cancel. You can also tap a theme to save it. Your browser remembers the choice separately from the terminal app.
 
 ## Try v0.4 on `main`
 

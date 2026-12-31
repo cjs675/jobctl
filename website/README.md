@@ -24,7 +24,9 @@ The Pages custom domain is `jobctl.systems`. Cloudflare flattens the DNS-only ap
 
 The site defaults to Gruvbox Light. Press **t** or click the palette in the rail or status bar. Type to filter, then preview with ↑/↓, Tab/Shift+Tab, or **j**/**k** when the filter is empty. Enter or a tap saves the choice in this browser. Escape cancels. Existing Mint and Dracula preferences still work.
 
-The [picker](src/components/ThemePicker.astro) follows the [terminal picker](../src/ui/picker.rs). The nine terminal themes have web equivalents, including an ANSI-style Terminal palette. The website adds Gruvbox Light. The [theme colors](src/themes.css) drive both the sample strips and editor. Keep the accent and blue values in six-digit hex for the WebGL ribbon.
+The [picker](src/components/ThemePicker.astro) follows the [terminal picker](../src/ui/picker.rs). The nine terminal themes have web equivalents, including an ANSI-style Terminal palette. The website adds Gruvbox Light. The [theme colors](src/themes.css) drive both the sample strips and editor. From left to right, each strip shows the page, selection, foreground, primary accent and secondary accent. Keep `--accent` and `--bright` in six-digit hex for the WebGL ribbon. The dot on the pixel wordmark uses the same accent as the active file and primary action.
+
+Newsreader sets the page titles. JetBrains Mono carries the editor, task board and commands. Both fonts use local Latin subsets.
 
 With the preview running, test desktop and touch interactions from `website/` using Python Playwright and Chromium. Run `python3 tests/themes.py http://127.0.0.1:4321/`, adjusting the port to match the preview.
 
@@ -43,4 +45,4 @@ A WebGL 2 vertex shader projects the [terminal ribbon](../src/ui/motion.rs) as r
 
 For more complex scenes, [OGL](https://github.com/oframe/ogl) provides WebGL helpers and [Motion](https://motion.dev/docs/animate) can coordinate DOM animations. Neither is needed for the current single pass. For design reviews, [Impeccable](https://github.com/pbakaus/impeccable) covers visual critique and polish. [Chrome's Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance-src) covers compatibility and performance.
 
-The npm overrides keep SVGO's selector dependencies on patched releases. Revisit them when upgrading Astro or SVGO. The self-hosted font and icons have [separate licenses](public/third-party-licenses.txt).
+The npm overrides keep SVGO's selector dependencies on patched releases. Revisit them when upgrading Astro or SVGO. The self-hosted fonts and icons have [separate licenses](public/third-party-licenses.txt).

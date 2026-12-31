@@ -22,6 +22,18 @@ def desktop(page):
     expect(picker).to_be_visible()
     expect(picker.get_by_role("combobox")).to_be_focused()
     expect(picker.get_by_role("option")).to_have_count(10)
+    # A missing palette can leave a valid label above a blank page.
+    palettes = set()
+    for option in picker.get_by_role("option").all():
+        option.hover()
+        check_theme(page, option.get_attribute("data-name"))
+        sample = option.locator(".swatch")
+        assert sample.evaluate("el => getComputedStyle(el).backgroundImage") != "none"
+        palettes.add(page.locator("html").evaluate("el => getComputedStyle(el).backgroundColor"))
+    assert len(palettes) == 10
+    key("Escape")
+    check_theme(page, default)
+    key("t")
     for shortcut, name in [
         ("ArrowUp", "Terminal"), ("Tab", default), ("j", "Mint"),
         ("k", default), ("ArrowDown", "Mint"), ("Shift+Tab", default),

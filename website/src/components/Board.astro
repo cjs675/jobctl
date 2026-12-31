@@ -48,19 +48,21 @@ const tasks = [
   demo.onclose = () => video.pause();
 </script>
 <style>
-  section { margin-top: 40px; }
+  section { margin-top: clamp(44px, 4vw, 68px); }
   .heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
   .heading h2 { margin: 0; }
-  button { color: var(--accent); font-size: 13px; gap: 7px; padding-block: 5px; }
-  .board { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
-  .row { display: grid; grid-template-columns: 54px 1fr 21% 22% 15px; gap: 6px; align-items: center; font-size: 14px; padding: 10px 20px; }
+  button { color: var(--text); font-size: 12px; gap: 7px; padding-block: 5px; }
+  button :global(.play), button:hover { color: var(--accent); }
+  .board { border-top: 1px solid var(--dim); border-bottom: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 68px 1fr 18% 18% 15px; gap: 6px; align-items: center; font-size: 14px; padding: 12px 10px; }
   .row span:first-child, .titles, summary :global(.caret) { color: var(--muted); }
-  .titles { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; background: var(--raised); }
+  .titles { font-size: 11px; font-weight: 550; letter-spacing: .1em; text-transform: uppercase; padding-block: 10px; }
   summary { border-top: 1px solid var(--line); }
-  summary:hover, details[open] { background: var(--hover); }
+  summary:hover, details[open] { background: var(--panel); }
   details[open] :global(.caret) { transform: rotate(180deg); }
   details p { font-size: 13px; padding: 0 26px 16px 80px; margin: 0; color: var(--text); }
   summary span:nth-child(2) { color: var(--bright); }
+  summary span:nth-child(4) { font-size: 13px; }
   .submitted { color: var(--green); }
   .blocked { color: var(--gold); }
   .running { color: var(--blue); }
@@ -69,7 +71,8 @@ const tasks = [
   #demo { width: min(94%, 1180px); padding: 16px; }
   video { display: block; width: 100%; height: auto; margin-bottom: 12px; }
   @media (max-width: 640px) {
-    .row { grid-template-columns: 1fr auto 14px; font-size: 12px; padding: 12px; }
+    .row { grid-template-columns: 1fr auto 14px; font-size: 12px; padding: 12px 2px; }
+    summary span:nth-child(4) { font-size: 12px; }
     .row span:first-child { display: none; }
     summary span:nth-child(3) { grid-row: 2; color: var(--muted); }
     .titles span:nth-child(3) { display: none; }

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^6.0.2",
+    "@fontsource-variable/newsreader": "^6.0.3",
     "@lobehub/icons-static-svg": "^1.107.0",
     "@phosphor-icons/core": "^2.1.1",
     "astro": "^7.5.6"
