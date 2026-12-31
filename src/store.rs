@@ -117,7 +117,7 @@ impl Store {
             Profile{action}=>self.profile(action),
             Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),
             Inspect{task}=>self.inspect(*task),
-            Stats{project,by}=>crate::lifecycle::stats(db,project.as_deref(),*by),
+            Stats{project,by,week}=>crate::lifecycle::stats(db,project.as_deref(),*by,*week),
             Events{project,after,..}=>crate::lifecycle::events(db,project.as_deref(),*after),
             Logs{task,after,..}=>crate::lifecycle::logs(db,*task,*after),
             Cancel{task}=>self.cancel(actor,*task),

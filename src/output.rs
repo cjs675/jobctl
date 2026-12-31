@@ -129,6 +129,15 @@ fn report(label: &str, data: &Value) {
                 v("pending")
             );
             println!(
+                "  {} tasks · {} approved · {} revisions · agent {} ms · human wait {} ms · USD/approval {}",
+                v("tasks"),
+                v("approved"),
+                v("revisions"),
+                v("agent_ms"),
+                v("human_wait_ms"),
+                v("cost_per_approval_usd")
+            );
+            println!(
                 "  mean queue {} ms · run {} ms · {} in / {} out · USD {} ({} priced)",
                 v("avg_queue_ms"),
                 v("avg_duration_ms"),

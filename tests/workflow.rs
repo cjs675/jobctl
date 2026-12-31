@@ -1567,3 +1567,52 @@ fn events_replay_private_metadata_after_restart_and_follow() {
     );
     assert!(!line.contains("Secret"));
 }
+
+#[test]
+fn weekly_stats_count_decisions_wait_and_partial_prices_once() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start(h);
+    let task = launch(h, "codex", "Complete");
+    wait_phase(h, &task, "submitted");
+    run(h, &["revise", &task, "Cover refunds"]);
+    wait_phase(h, &task, "submitted");
+    run(h, &["approve", &task, "ok"]);
+    let old = launch(h, "codex", "Earlier");
+    wait_phase(h, &old, "submitted");
+    drop(server);
+    let db = rusqlite::Connection::open(h.join("jobctl.db")).unwrap();
+    db.execute_batch("UPDATE attempts SET queued_ms=(unixepoch()-8*86400)*1000 WHERE task_id=2;
+        UPDATE attempts SET started_ms=queued_ms+10,finished_ms=queued_ms+110 WHERE task_id=1;
+        UPDATE attempts SET cost_usd=0.5 WHERE id=1;
+        UPDATE events SET created_at='2026-01-01T00:00:00.000Z' WHERE kind='submitted';
+        UPDATE events SET created_at='2026-01-01T00:00:01.500Z' WHERE kind IN ('approved','revision');").unwrap();
+    drop(db);
+    let _again = start(h);
+    let stats = run(
+        h,
+        &["stats", "--week", "--by", "project", "--project", "demo"],
+    );
+    let row = &stats[0];
+    assert_eq!(row["tasks"], 1);
+    assert_eq!(row["attempts"], 2);
+    assert_eq!(row["approved"], 1);
+    assert_eq!(row["revisions"], 1);
+    assert_eq!(row["agent_ms"], 200);
+    assert_eq!(row["human_wait_ms"], 3000);
+    assert_eq!(row["priced_attempts"], 1);
+    assert_eq!(row["cost_usd"], 0.5);
+    assert!(row["cost_per_approval_usd"].is_null());
+    assert_eq!(run(h, &["stats"])[0]["tasks"], 2);
+    drop(_again);
+    rusqlite::Connection::open(h.join("jobctl.db"))
+        .unwrap()
+        .execute_batch("UPDATE attempts SET cost_usd=0.25 WHERE id=2")
+        .unwrap();
+    let _again = start(h);
+    assert_eq!(
+        run(h, &["stats", "--week"])[0]["cost_per_approval_usd"],
+        0.75
+    );
+}

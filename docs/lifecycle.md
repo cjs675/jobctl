@@ -65,10 +65,12 @@ Use separate IDs for assignment and dispatch. Retrying the identical request as 
 ```sh
 jobctl stats
 jobctl stats --project demo --by model --json
-jobctl stats --by project
+jobctl stats --week --by project
 ```
 
 Stats aggregate automatic attempts by backend, project or backend and requested model. Empty model names mean CLI defaults. A submission counts a worker response, even if the lead later asks for revisions. Timeouts are included in failures. Queue and execution averages use measured intervals in milliseconds. Timestamps ending in `_ms` on attempts and log entries are Unix milliseconds.
+
+Use `--week` for a rolling seven days by queue time. Undated attempts are excluded. Each group counts distinct tasks, attempts, approvals and revision requests. Decisions are attributed to the selected turns even if made later. `agent_ms` sums measured run durations, so concurrent turns can exceed wall time. `human_wait_ms` sums completed waits from questions and submissions to the next answer, revision or approval. Open waits are excluded. `cost_per_approval_usd` divides the group’s spend by approvals only when all attempts are priced and at least one was approved.
 
 Token and USD totals include only fields supplied by supported worker result events. Check `metered_attempts` and `priced_attempts` before comparing totals. Missing measurements remain null. Older databases contribute their last run snapshot without invented timing or cost. No telemetry service or separate database is required.
 

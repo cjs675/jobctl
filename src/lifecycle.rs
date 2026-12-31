@@ -80,21 +80,41 @@ pub fn retry(tx: &Transaction, actor: &str, task: i64) -> Result<Value> {
     Ok(json!({"task_id":task,"event_id":tx.last_insert_rowid(),"phase":"queued"}))
 }
 
-pub fn stats(db: &Connection, project: Option<&str>, by: Group) -> Result<Value> {
+pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> Result<Value> {
     let group = match by {
         Group::Project => "project",
         Group::Backend => "backend",
         Group::Model => "backend,model",
     };
-    list(db,&format!("SELECT {group},count(*) attempts,count(*) FILTER(WHERE outcome='submitted') submitted,
+    // Match the worker reply to its immediate lead decision. A retry may share
+    // the original input event, so only completed handoffs can incur wait time.
+    list(db,&format!("WITH turns AS (
+        SELECT a.*,t.project,e.kind input_kind,
+          CASE WHEN outcome IN ('submitted','blocked') THEN
+            (SELECT id FROM events WHERE task_id=a.task_id AND id>a.input_event
+             AND kind IN ('submitted','question') ORDER BY id LIMIT 1) END reply_id
+        FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN events e ON e.id=a.input_event
+        WHERE (?1 IS NULL OR t.project=?1) AND (NOT ?2 OR a.queued_ms BETWEEN
+            (unixepoch('subsec')-604800)*1000 AND unixepoch('subsec')*1000)
+    ), measured AS (
+        SELECT a.*,d.kind decision,
+          CAST(round(max(0,unixepoch(d.created_at,'subsec')-unixepoch(r.created_at,'subsec'))*1000) AS INTEGER) wait_ms
+        FROM turns a LEFT JOIN events r ON r.id=a.reply_id
+        LEFT JOIN events d ON d.id=(SELECT id FROM events WHERE task_id=r.task_id AND id>r.id ORDER BY id LIMIT 1)
+            AND d.kind IN ('approved','revision','answer')
+    )
+    SELECT {group},count(*) attempts,count(DISTINCT task_id) tasks,
+        count(*) FILTER(WHERE decision='approved') approved,
+        count(*) FILTER(WHERE outcome='submitted') submitted,
         count(*) FILTER(WHERE outcome='cancelled') cancelled,count(*) FILTER(WHERE outcome='blocked') blocked,
         count(*) FILTER(WHERE outcome IN ('failed','timeout')) failed,count(*) FILTER(WHERE outcome='timeout') timeouts,
-        count(*) FILTER(WHERE outcome IS NULL) pending, count(DISTINCT a.input_event) FILTER(WHERE e.kind='revision') revisions,
+        count(*) FILTER(WHERE outcome IS NULL) pending, count(DISTINCT input_event) FILTER(WHERE input_kind='revision') revisions,
         round(avg(max(0,started_ms-queued_ms)),1) avg_queue_ms,round(avg(max(0,finished_ms-started_ms)),1) avg_duration_ms,
+        sum(max(0,finished_ms-started_ms)) agent_ms,sum(wait_ms) human_wait_ms,
         sum(input_tokens) input_tokens,sum(cached_tokens) cached_tokens,sum(output_tokens) output_tokens,sum(cost_usd) cost_usd,
-        count(input_tokens) metered_attempts,count(cost_usd) priced_attempts
-        FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN events e ON e.id=a.input_event
-        WHERE (?1 IS NULL OR t.project=?1) GROUP BY {group} ORDER BY {group}"),[project])
+        count(input_tokens) metered_attempts,count(cost_usd) priced_attempts,
+        CASE WHEN count(cost_usd)=count(*) THEN sum(cost_usd)/nullif(count(*) FILTER(WHERE decision='approved'),0) END cost_per_approval_usd
+        FROM measured GROUP BY {group} ORDER BY {group}"),params![project,week])
 }
 
 pub fn events(db: &Connection, project: Option<&str>, after: i64) -> Result<Value> {

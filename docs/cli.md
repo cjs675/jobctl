@@ -79,7 +79,8 @@ Quote text containing spaces. Messages including attachments have a 256 KiB limi
 | `logs TASK [--follow]` | Read or follow phase changes |
 | `cancel TASK` | Request a stop and keep files |
 | `retry TASK --confirm` | Start a new attempt after a cancellation or failure |
-| `stats [--project NAME] [--by backend\|model\|project]` | Aggregate timing, outcomes and available usage |
+| `events [--project NAME] [--after ID] [--follow]` | Replay task and worker metadata or follow in JSON Lines |
+| `stats [--week] [--project NAME] [--by backend\|model\|project]` | Aggregate timing, outcomes and available usage |
 | `diff TASK` | Preview tracked changes and list untracked paths |
 | `verify TASK -- COMMAND ...` | Execute a check directly in a trusted worker checkout |
 | `integrate TASK --into BRANCH --commit SHA` | Fast-forward to a reviewed commit after approval |

@@ -206,7 +206,12 @@ enum Command {
         follow: bool,
     },
     /// Summarize worker turns by backend, project or model
+    #[serde(rename = "stats_v2", alias = "stats")]
     Stats {
+        /// Include attempts queued in the last seven days
+        #[arg(long)]
+        #[serde(default)]
+        week: bool,
         #[arg(long)]
         project: Option<String>,
         #[arg(long, value_enum, default_value = "backend")]
