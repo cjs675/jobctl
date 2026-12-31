@@ -277,11 +277,18 @@ impl Store {
 }
 
 fn board(db: &Connection, scope: &Scope) -> Result<Value> {
+    let filter = if scope.project.is_some() {
+        "project=?1"
+    } else {
+        "?1 IS NULL"
+    };
     list(
         db,
-        "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
-         WHERE (?1 IS NULL OR project=?1) AND (?2 IS NULL OR worker=?2)
-         ORDER BY id DESC LIMIT 100",
+        &format!(
+            "SELECT id AS task_id,project,title,lead,worker,state FROM tasks
+         WHERE {filter} AND (?2 IS NULL OR worker=?2)
+         ORDER BY id DESC LIMIT 100"
+        ),
         params![scope.project, scope.worker],
     )
 }
@@ -608,6 +615,14 @@ mod tests {
         let board = check("board", Command::Board { project: None }, 2_000)?;
         assert_eq!(board.as_array().unwrap().len(), 100);
         assert_eq!(board[0]["task_id"], 10_000);
+        let archived = check(
+            "empty project board",
+            Command::Board {
+                project: Some("quiet".into()),
+            },
+            200,
+        )?;
+        assert_eq!(archived, json!([]));
         let history = check("history", Command::History { task: 1, after: 0 }, 200)?;
         assert_eq!(history.as_array().unwrap().len(), 4);
         // Resume ten entries before the end of 40k task events and 20k turn logs.
@@ -674,6 +689,16 @@ mod tests {
         )?;
         assert_eq!(stats[0]["approved"], 10_000);
         assert_eq!(stats[0]["observed_tools"], 10_000);
+        let stats = |week, project| Command::Stats {
+            week,
+            project,
+            by: crate::lifecycle::Group::Backend,
+        };
+        let weekly = check("empty week", stats(true, None), 500)?;
+        assert_eq!(weekly, json!([]));
+        let scoped = check("project stats", stats(false, Some("p1".into())), 200_000)?;
+        assert_eq!(scoped[0]["observed_tools"], 500);
+        assert_eq!(scoped[0]["approved"], 500);
         Ok(())
     }
 

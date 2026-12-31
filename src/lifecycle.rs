@@ -92,21 +92,28 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> R
         Group::Backend => "backend",
         Group::Model => "backend,model",
     };
+    // Keep project and date predicates indexable. Read signals only for matching attempts.
+    let scope = if project.is_some() {
+        "t.project=?1"
+    } else {
+        "?1 IS NULL"
+    };
+    let period = if week {
+        "AND a.queued_ms BETWEEN (unixepoch('subsec')-604800)*1000 AND unixepoch('subsec')*1000"
+    } else {
+        ""
+    };
     // Match the worker reply to its immediate lead decision. A retry may share
     // the original input event, so only completed handoffs can incur wait time.
-    list(db,&format!("WITH signals AS (
-        SELECT attempt,min(at_ms) FILTER(WHERE phase='first_response') first_ms,
-            sum(1) FILTER(WHERE phase='tool_completed') observed_tools
-        FROM turn_log WHERE phase IN ('first_response','tool_completed') GROUP BY attempt
-    ), turns AS (
-        SELECT a.*,t.project,e.kind input_kind,first_ms,observed_tools,
+    list(db,&format!("WITH turns AS (
+        SELECT a.*,t.project,e.kind input_kind,
+          (SELECT min(at_ms) FROM turn_log WHERE attempt=a.id AND phase='first_response') first_ms,
+          (SELECT nullif(count(*),0) FROM turn_log WHERE attempt=a.id AND phase='tool_completed') observed_tools,
           CASE WHEN outcome IN ('submitted','blocked') THEN
             (SELECT id FROM events WHERE task_id=a.task_id AND id>a.input_event
              AND kind IN ('submitted','question') ORDER BY id LIMIT 1) END reply_id
         FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN events e ON e.id=a.input_event
-        LEFT JOIN signals ON attempt=a.id
-        WHERE (?1 IS NULL OR t.project=?1) AND (NOT ?2 OR a.queued_ms BETWEEN
-            (unixepoch('subsec')-604800)*1000 AND unixepoch('subsec')*1000)
+        WHERE {scope} {period}
     ), measured AS (
         SELECT a.*,d.kind decision,
           CAST(round(max(0,unixepoch(d.created_at,'subsec')-unixepoch(r.created_at,'subsec'))*1000) AS INTEGER) wait_ms
@@ -126,7 +133,7 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group, week: bool) -> R
         sum(input_tokens) input_tokens,sum(cached_tokens) cached_tokens,sum(output_tokens) output_tokens,sum(cost_usd) cost_usd,
         count(input_tokens) metered_attempts,count(cost_usd) priced_attempts,
         CASE WHEN count(cost_usd)=count(*) THEN sum(cost_usd)/nullif(count(*) FILTER(WHERE decision='approved'),0) END cost_per_approval_usd
-        FROM measured GROUP BY {group} ORDER BY {group}"),params![project,week])
+        FROM measured GROUP BY {group} ORDER BY {group}"),[project])
 }
 
 pub fn events(db: &Connection, project: Option<&str>, after: i64) -> Result<Value> {

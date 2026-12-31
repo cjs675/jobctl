@@ -27,7 +27,7 @@ Rust CI runs `sqlite_query_budgets` as part of the offline suite. To see the cou
 cargo test --locked --bin jobctl sqlite_query_budgets -- --show-output
 ```
 
-The test loads 10,000 synthetic tasks, 40,000 acknowledged messages and 20,000 worker log entries into an in-memory database. It checks the results and approximate SQLite instruction counts for the board, task history, global and project telemetry, empty inbox, dashboard snapshot and all-time stats. Counting instructions keeps the pass threshold independent of runner speed. This measures database work only. It excludes disk latency, socket traffic and terminal rendering.
+The test loads 10,000 synthetic tasks, 40,000 acknowledged messages and 20,000 worker log entries into an in-memory database. It checks the results and approximate SQLite instruction counts for the board, task history, global and project telemetry, empty inbox, dashboard snapshot and weekly, project and all-time stats. Empty projects and weeks should cost very little even with a large history. Counting instructions keeps the pass threshold independent of runner speed. This measures database work only. It excludes disk latency, socket traffic and terminal rendering.
 
 If a request exceeds its budget, inspect its query plan and indexes first. After an intentional query or bundled SQLite change, compare counts on the same fixture and explain any budget increase in the pull request.
 

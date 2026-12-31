@@ -57,5 +57,7 @@ CREATE TRIGGER timeline_log AFTER INSERT ON turn_log BEGIN
     INSERT INTO timeline(log_id,project) SELECT new.id,project FROM tasks WHERE id=new.task_id;
 END;
 CREATE INDEX open_tasks ON tasks(id) WHERE state!='approved';
+CREATE INDEX queued_attempts ON attempts(queued_ms);
+CREATE INDEX attempt_signals ON turn_log(attempt,phase,at_ms);
 PRAGMA user_version=9;
 COMMIT;
