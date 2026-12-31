@@ -24,10 +24,28 @@ With the daemon running, open `jobctl` or `jobctl ui` in a second terminal. Use 
 | ← / → | Browse the selected task’s event history on Board |
 | `/`, Enter, Esc | Filter loaded rows, apply or clear |
 | PgUp / PgDn, Home | Scroll the preview or return to its start |
+| `t` | Open the theme picker |
 | `a` | Acknowledge the selected inbox event. Previewing it leaves it unread. |
 | `r`, `q` | Refresh or quit |
 
 One-shot commands like `jobctl board` print compact summaries in a terminal. Pipe stdout or add `--json` for structured output. Without a subcommand, redirected output defaults to the board. Runtime errors go to stderr and return a nonzero exit code.
+
+### Themes
+
+Press **t** to preview colors on the live dashboard. Use ↑ / ↓ or Tab to browse, or type part of a theme name. A check mark shows the saved choice. Enter saves the preview and Esc cancels it.
+
+The default is Mint. Choose **Terminal** to follow the ANSI palette in Rex or another terminal. The other presets are Tokyo Night, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark, Solarized Light and GitHub Light.
+
+You can also list or set themes without starting the daemon.
+
+```sh
+jobctl theme
+jobctl theme tokyo-night
+jobctl theme "GitHub Light"
+jobctl theme terminal
+```
+
+The preference lives in `$JOBCTL_HOME/theme` (default `~/.jobctl/theme`). It applies to new dashboard sessions and terminal command accents. The picker updates the current session immediately. JSON output stays unchanged.
 
 ## Dispatch to OpenCode
 

@@ -2,6 +2,7 @@ mod daemon;
 mod opencode;
 mod output;
 mod store;
+mod theme;
 mod ui;
 
 use anyhow::{Context, Result, ensure};
@@ -56,6 +57,9 @@ enum Command {
     /// Open the live task board (default in a terminal)
     #[serde(skip)]
     Ui,
+    /// List themes or save a preference, e.g. jobctl theme tokyo-night
+    #[serde(skip)]
+    Theme { name: Option<String> },
     /// Run the foreground daemon
     Serve,
     /// Create a task and send it to the named worker
@@ -143,6 +147,9 @@ async fn run() -> Result<()> {
     } else {
         Command::Board { project: None }
     });
+    if let Command::Theme { name } = &command {
+        return theme::command(&home, name.as_deref(), json || !io::stdout().is_terminal());
+    }
     if matches!(command, Command::Ui) {
         ensure!(
             interactive && !json,
@@ -185,7 +192,7 @@ async fn run() -> Result<()> {
     if json || !io::stdout().is_terminal() {
         println!("{}", serde_json::to_string_pretty(&reply)?);
     } else {
-        output::print(label, &reply);
+        output::print(label, &reply, theme::Theme::load(&home));
     }
     Ok(())
 }

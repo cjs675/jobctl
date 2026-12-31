@@ -445,3 +445,18 @@ fn noninteractive_commands_keep_json_and_never_open_the_dashboard() {
     assert_eq!(run(h, &["board", "--json"]), board);
     assert!(failure(h, &["ui"]).contains("interactive terminal"));
 }
+
+#[test]
+fn theme_selection_is_local_persistent_and_validated() {
+    let dir = home();
+    let h = dir.path();
+    let initial = run(h, &["theme"]);
+    assert_eq!(initial["theme"], "Mint");
+    let names = initial["available"].as_array().unwrap();
+    assert!(names.contains(&serde_json::json!("Terminal")));
+    assert_eq!(run(h, &["theme", "tokyo-night"])["theme"], "Tokyo Night");
+    assert!(failure(h, &["theme", "unknown"]).contains("jobctl theme"));
+    assert_eq!(run(h, &["theme", "--json"])["theme"], "Tokyo Night");
+    assert_eq!(run(h, &["theme", "Mint"]), initial);
+    assert!(!h.join("jobctl.db").exists());
+}

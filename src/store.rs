@@ -30,7 +30,7 @@ impl Store {
         label(actor)?;
         let db = &self.0;
         match command {
-            Serve | Ui => bail!("expected a daemon request"),
+            Serve | Ui | Theme { .. } => bail!("expected a daemon request"),
             Runs { task } => list(
                 db, "SELECT task_id,repo,base,branch,worktree,model,session,phase,updated_at FROM runs
                      WHERE ?1 IS NULL OR task_id=?1 ORDER BY task_id DESC LIMIT 100", params![task],

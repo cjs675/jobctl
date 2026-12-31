@@ -1,5 +1,6 @@
-use crate::Command;
+use crate::{Command, theme::Theme};
 use crossterm::style::Stylize;
+use ratatui::prelude::IntoCrossterm;
 use serde_json::Value;
 
 pub fn label(command: &Command) -> &'static str {
@@ -28,12 +29,12 @@ pub fn field(row: &Value, key: &str) -> String {
     }
 }
 
-pub fn print(label: &str, reply: &Value) {
+pub fn print(label: &str, reply: &Value, theme: Theme) {
     let color =
         std::env::var_os("NO_COLOR").is_none() && std::env::var("TERM").as_deref() != Ok("dumb");
     let accent = |s: String| {
         if color {
-            s.cyan().bold().to_string()
+            s.with(theme.accent.into_crossterm()).bold().to_string()
         } else {
             s
         }

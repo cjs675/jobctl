@@ -1,9 +1,12 @@
+mod picker;
+use crate::theme::Theme;
 use crate::{
     Command, Request, daemon,
     output::{clean, field},
 };
 use anyhow::{Context, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use picker::Picker;
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, List, ListItem, ListState, Paragraph, Wrap},
@@ -14,15 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MINT: Color = Color::Rgb(103, 232, 195);
-const MUTED: Color = Color::Rgb(140, 155, 180);
-const INK: Color = Color::Rgb(18, 24, 35);
-const RAIL: Color = Color::Rgb(61, 76, 96);
-const HIGHLIGHT: Color = Color::Rgb(35, 56, 72);
 const TABS: [&str; 3] = ["Board", "Inbox", "Runs"];
 
 #[derive(Default)]
 struct App {
+    theme: Theme,
+    picker: Option<Picker>,
     tab: usize,
     unread: usize,
     rows: Vec<Value>,
@@ -77,6 +77,7 @@ impl App {
 
     fn switch(&mut self, tab: usize) {
         *self = Self {
+            theme: self.theme,
             tab,
             ..Self::default()
         };
@@ -136,6 +137,12 @@ impl App {
         if key.code == Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Ok(false);
         }
+        if let Some(picker) = &mut self.picker {
+            if picker.input(key.code, client.home, &mut self.theme) {
+                self.picker = None;
+            }
+            return Ok(true);
+        }
         if self.editing {
             match key.code {
                 Esc => {
@@ -154,6 +161,10 @@ impl App {
         }
         match key.code {
             Char('q') => return Ok(false),
+            Char('t') => {
+                self.picker = Some(Picker::new(self.theme));
+                return Ok(true);
+            }
             Esc if self.filter.is_empty() => return Ok(false),
             Esc => self.filter.clear(),
             Char('/') => {
@@ -241,7 +252,10 @@ impl Client<'_> {
 
 pub async fn run(home: &Path, actor: String) -> Result<()> {
     let client = Client { home, actor };
-    let mut app = App::default();
+    let mut app = App {
+        theme: Theme::load(home),
+        ..App::default()
+    };
     app.refresh(&client).await?;
     let mut terminal = ratatui::try_init()?;
     let result = async {
@@ -267,17 +281,7 @@ pub async fn run(home: &Path, actor: String) -> Result<()> {
     result
 }
 
-fn tint(s: &str) -> Color {
-    match s {
-        "approved" | "submitted" | "answer" => MINT,
-        "failed" => Color::LightRed,
-        "blocked" | "question" | "revision" => Color::LightYellow,
-        "running" | "started" | "watching" => Color::LightCyan,
-        _ => Color::LightBlue,
-    }
-}
-
-fn item(row: &Value, tab: usize) -> ListItem<'static> {
+fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
     let get = |k| field(row, k);
     let status = get(["state", "kind", "phase"][tab]);
     let id = if tab == 1 {
@@ -291,32 +295,38 @@ fn item(row: &Value, tab: usize) -> ListItem<'static> {
         _ => get("model"),
     };
     let title = get(if tab == 2 { "branch" } else { "title" });
-    let color = tint(&status);
+    let color = theme.tint(&status);
     ListItem::new(vec![
-        Line::from(vec![format!("{id}  ").fg(MUTED), title.bold()]),
+        Line::from(vec![format!("{id}  ").fg(theme.muted), title.bold()]),
         Line::from(vec![
             "● ".fg(color),
             status.fg(color),
-            format!("  {detail}").fg(MUTED),
+            format!("  {detail}").fg(theme.muted),
         ]),
         Line::default(),
     ])
 }
 
-fn panel(title: String) -> Block<'static> {
+fn panel(title: String, theme: Theme) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(RAIL))
-        .title(format!(" {title} ").fg(MUTED).bold())
+        .border_style(Style::new().fg(theme.border))
+        .title(format!(" {title} ").fg(theme.muted).bold())
         .padding(ratatui::widgets::Padding::horizontal(1))
 }
 
 impl App {
     fn draw(&mut self, f: &mut Frame, actor: &str) {
+        let theme = self
+            .picker
+            .as_ref()
+            .and_then(Picker::preview)
+            .unwrap_or(self.theme);
         let area = f.area();
+        f.render_widget(Block::default().fg(theme.fg).bg(theme.bg), area);
         if area.width < 42 || area.height < 13 {
             f.render_widget(
-                Paragraph::new("Resize to 42×13 or larger · q quits").fg(MUTED),
+                Paragraph::new("Resize to 42×13 or larger · q quits").fg(theme.muted),
                 area,
             );
             return;
@@ -329,7 +339,7 @@ impl App {
             Constraint::Length(1),
         ])
         .areas(area);
-        let mut header = vec![" jobctl ".fg(INK).bg(MINT).bold(), " ".into()];
+        let mut header = vec![Span::styled(" jobctl ", theme.badge()), " ".into()];
         for (i, tab) in TABS.iter().enumerate() {
             let badge = match (i, self.unread) {
                 (1, 50..) => " 50+".to_owned(),
@@ -338,9 +348,9 @@ impl App {
             };
             let name = Span::raw(format!(" {} {tab}{badge} ", i + 1));
             header.push(if i == self.tab {
-                name.fg(MINT).bg(HIGHLIGHT).bold()
+                name.style(theme.selected().fg(theme.accent).bold())
             } else {
-                name.fg(MUTED)
+                name.fg(theme.muted)
             });
         }
         f.render_widget(Line::from(header), head);
@@ -348,7 +358,7 @@ impl App {
             let actor_area = Rect::new(head.x + 44, head.y, head.width - 44, 1);
             f.render_widget(
                 Line::from(format!("● {} ", clean(actor)))
-                    .fg(MINT)
+                    .fg(theme.accent)
                     .right_aligned(),
                 actor_area,
             );
@@ -373,38 +383,48 @@ impl App {
         } else {
             String::new()
         };
-        let border = panel(format!("{label}  {count}{filter}"));
+        let border = panel(format!("{label}  {count}{filter}"), theme);
         if self.rows.is_empty() {
             let msg = if !self.filter.is_empty() {
                 "No matches"
             } else {
                 ["No tasks yet", "Inbox clear", "No runs yet"][self.tab]
             };
-            f.render_widget(Paragraph::new(msg).fg(MUTED).block(border), left);
+            f.render_widget(Paragraph::new(msg).fg(theme.muted).block(border), left);
         } else {
-            let list = List::new(self.rows.iter().map(|row| item(row, self.tab)))
+            let list = List::new(self.rows.iter().map(|row| item(row, self.tab, theme)))
                 .block(border)
-                .highlight_style(Style::new().bg(HIGHLIGHT))
+                .highlight_style(theme.selected())
                 .highlight_symbol("▌ ");
             f.render_stateful_widget(list, left, &mut self.list);
         }
-        self.detail(f, right);
+        self.detail(f, right, theme);
         let extra = match self.tab {
             0 => "←→ history",
             1 => "a acknowledge",
             _ => "r refresh",
         };
-        let help = if self.editing {
+        let help = if let Some(picker) = &self.picker {
+            picker
+                .preview()
+                .map(|t| format!("Preview  ·  {}", t.name))
+                .unwrap_or_default()
+        } else if self.editing {
             "Type to filter   Enter apply   Esc clear".to_string()
-        } else if area.width < 74 {
-            format!("↑↓ move  {extra}  / find  q quit")
+        } else if area.width < 52 {
+            "↑↓ move   / find   t theme   q quit".to_owned()
+        } else if area.width < 84 {
+            format!("↑↓ move  {extra}  / find  t theme  q quit")
         } else {
-            format!("Tab switch   ↑↓ move   {extra}   PgUp/Dn scroll   / find   q quit")
+            format!("Tab switch   ↑↓ move   {extra}   PgUp/Dn scroll   / find   t theme   q quit")
         };
-        f.render_widget(Line::from(help).fg(MUTED).centered(), foot);
+        f.render_widget(Line::from(help).fg(theme.muted).centered(), foot);
+        if let Some(picker) = &self.picker {
+            picker.draw(f, self.theme);
+        }
     }
 
-    fn detail(&mut self, f: &mut Frame, area: Rect) {
+    fn detail(&mut self, f: &mut Frame, area: Rect, theme: Theme) {
         let Some(row) = self.current() else {
             let tip = if !self.filter.is_empty() {
                 "Esc clears the filter."
@@ -418,8 +438,8 @@ impl App {
             f.render_widget(
                 Paragraph::new(tip)
                     .wrap(Wrap { trim: false })
-                    .fg(MUTED)
-                    .block(panel("Details".into())),
+                    .fg(theme.muted)
+                    .block(panel("Details".into(), theme)),
                 area,
             );
             return;
@@ -433,7 +453,7 @@ impl App {
                 if value.is_empty() {
                     value = if key == "model" { "default" } else { "pending" }.into()
                 }
-                lines.push(Line::from(key.fg(MUTED)));
+                lines.push(Line::from(key.fg(theme.muted)));
                 lines.push(Line::from(value));
                 lines.push(Line::default());
             }
@@ -442,7 +462,7 @@ impl App {
             let e = &self.event;
             let kind = field(e, "kind");
             lines.push(Line::from(vec![
-                kind.clone().fg(tint(&kind)).bold(),
+                kind.clone().fg(theme.tint(&kind)).bold(),
                 format!("    {} → {}", field(e, "sender"), field(e, "recipient")).into(),
             ]));
             let time = field(e, "created_at");
@@ -450,7 +470,7 @@ impl App {
                 .get(..19)
                 .map(|stamp| format!("{} UTC", stamp.replace('T', " ")))
                 .unwrap_or(time);
-            lines.push(Line::from(utc).fg(MUTED));
+            lines.push(Line::from(utc).fg(theme.muted));
             lines.push(Line::default());
             let position = self
                 .event_index()
@@ -458,10 +478,10 @@ impl App {
                 .unwrap_or_default();
             format!("Task #{}   E{}{position}", e["task_id"], e["event_id"])
         };
-        let border = panel(title);
+        let border = panel(title, theme);
         let inner = border.inner(area);
         let text = clean(self.event["body"].as_str().unwrap_or_default());
-        let options = tui_markdown::Options::default().table_width(inner.width);
+        let options = tui_markdown::Options::new(theme).table_width(inner.width);
         lines.extend(tui_markdown::from_str_with_options(&text, &options).lines);
         let view = Paragraph::new(lines).wrap(Wrap { trim: false });
         let max = view
@@ -511,6 +531,46 @@ mod tests {
         ]);
         app.select(1);
         assert_eq!(app.key(), Some(8));
+    }
+
+    #[tokio::test]
+    async fn preview_can_cancel_or_save_without_changing_task_selection() {
+        use KeyCode::*;
+        let home = tempfile::tempdir().unwrap();
+        let client = Client {
+            home: home.path(),
+            actor: "lead".into(),
+        };
+        let mut app = App::default();
+        app.replace(vec![json!({"task_id":9,"title":"Test themes"})]);
+        app.event = json!({"event_id":11,"task_id":9,"body":"Test"});
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let initial = app.theme;
+        for code in [Char('t'), Down] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        let preview = app.picker.as_ref().unwrap().preview().unwrap();
+        assert_ne!(initial, preview);
+        let mut terminal = Terminal::new(TestBackend::new(100, 22)).unwrap();
+        terminal.draw(|f| app.draw(f, "lead")).unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 1)].bg, preview.bg);
+        app.input(&client, key(Esc)).await.unwrap();
+        assert!(app.picker.is_none());
+        assert_eq!(app.theme, initial);
+        assert!(!home.path().join("theme").exists());
+        for code in [Char('t'), Char('z'), Char('z'), Enter] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        assert!(screen(&mut app, 42, 13).contains("No matching themes"));
+        for code in [Backspace, Backspace, Char('n'), Char('o'), Char('r'), Enter] {
+            app.input(&client, key(code)).await.unwrap();
+        }
+        assert!(app.picker.is_none());
+        assert_eq!(app.key(), Some(9));
+        assert_eq!(app.event["event_id"], 11);
+        assert_eq!(Theme::load(home.path()).name, "Nord");
+        app.switch(1);
+        assert_eq!(app.theme.name, "Nord");
     }
 
     #[test]
