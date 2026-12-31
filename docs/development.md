@@ -30,6 +30,12 @@ To verify packages without drafting a release, run [Rust CI](https://github.com/
 
 To test packaging locally, run `cargo +stable build --release --locked` followed by `python3 .github/scripts/package.py`. The archive lands in `target/dist/`. On Linux, run `bash packaging/linux.sh target/dist/jobctl-vX.Y.Z-linux-x86_64.tar.gz` with the actual archive name. With Docker available and only one build in that directory, run `bash .github/scripts/test_packages.sh` to test the installs.
 
+## Test Linux package repositories
+
+Run [Linux repositories](https://github.com/cjs675/jobctl/actions/workflows/repositories.yml) manually on `main` to test the latest stable release. The workflow checks each DEB and RPM against `SHA256SUMS`, signs the APT and DNF repositories with a disposable key, then installs jobctl in clean Ubuntu 24.04, Debian 13 and Fedora containers on x86_64. Each container checks the version and starts and stops an isolated daemon.
+
+The test discards its signing key and repositories. For public downloads, follow the [Linux installation guide](/install#linux-package-managers).
+
 ## Documentation checks
 
 The [Docs workflow](https://github.com/cjs675/jobctl/actions/workflows/docs.yml) validates the Mintlify build and internal links when the docs or their workflow change. You can also run it manually. To check or preview locally with Node.js 24, run these commands from the repository root.

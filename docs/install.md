@@ -29,7 +29,7 @@ If you’re switching from v0.1, press **Ctrl+C** in the old `jobctl serve` term
 
 ## Linux package managers
 
-Use a local package to let APT, DNF or pacman track the installed files and dependencies. This installs `/usr/bin/jobctl`. It does not add a software repository or enable automatic jobctl updates.
+We test installs on Ubuntu 24.04, Debian 13, Fedora and Arch Linux. APT, DNF or pacman installs `/usr/bin/jobctl` and tracks dependencies. Installing a local package does not add a software repository or enable automatic jobctl updates.
 
 Check your architecture and glibc version first.
 
