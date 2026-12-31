@@ -71,6 +71,7 @@ The development build keeps unread deliveries, per-worker counts and project tim
 
 ## Development preview
 
+- `jobctl update` [checks for stable releases](docs/install.md#check-for-updates). Homebrew users can install one with `jobctl update --install`.
 - `jobctl doctor` checks Git, workers, project settings and database health.
 - `jobctl perf --watch` shows queue pressure, resource use and recent latency. Stats run on a separate SQLite reader with indexes for weekly and project reports.
 - `jobctl gc` [previews reclaimable worktree space](docs/review.md#retire-a-worktree). Removal requires a task ID and confirmation.

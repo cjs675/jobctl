@@ -16,7 +16,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-pub(super) fn prepare(home: &Path) -> Result<()> {
+pub(crate) fn prepare(home: &Path) -> Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

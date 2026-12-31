@@ -2,6 +2,7 @@ mod startup;
 use crate::{Command, DaemonAction, Request, store::Store};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
+pub(crate) use startup::prepare;
 use std::{fs, os::unix::fs::FileTypeExt, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

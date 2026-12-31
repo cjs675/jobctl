@@ -9,6 +9,7 @@ mod review;
 mod store;
 mod theme;
 mod ui;
+mod update;
 mod worker;
 
 use anyhow::{Context, Result, ensure};
@@ -200,6 +201,9 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Check for a stable release or upgrade a Homebrew installation
+    #[serde(skip)]
+    Update(update::Options),
     /// Manage saved worker and model choices
     Profile {
         #[command(subcommand)]
@@ -392,6 +396,9 @@ async fn run() -> Result<()> {
     } else {
         Command::Board { project: None }
     });
+    if let Command::Update(options) = command {
+        return update::run(&home, &actor, options, json || !io::stdout().is_terminal()).await;
+    }
     if let Command::Theme { name } = &command {
         return theme::command(&home, name.as_deref(), json || !io::stdout().is_terminal());
     }
