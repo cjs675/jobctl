@@ -8,6 +8,7 @@ pub fn label(command: &Command) -> &'static str {
         Command::Inspect { .. } => "Inspect",
         Command::Stats { .. } => "Stats",
         Command::Profile { .. } => "Profile",
+        Command::Events { .. } => "Logs",
         Command::Logs { .. } => "Logs",
         Command::Cancel { .. } | Command::Retry { .. } => "Worker",
         Command::Board { .. } => "Tasks",
@@ -35,6 +36,16 @@ pub fn field(row: &Value, key: &str) -> String {
 }
 
 pub fn log_line(row: &Value) -> String {
+    if row.get("kind").is_some() {
+        return format!(
+            "{}  {}  {} #{}  {}",
+            row["id"],
+            row["at_ms"],
+            field(row, "project"),
+            row["task_id"],
+            field(row, "kind")
+        );
+    }
     format!(
         "{}  #{}  turn {}  {}  {}",
         row["at_ms"],

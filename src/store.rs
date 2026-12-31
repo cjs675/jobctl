@@ -26,7 +26,7 @@ impl Store {
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => db.execute_batch(include_str!("../migrations/001.sql"))?,
-            1..=7 => (),
+            1..=8 => (),
             version => bail!("unsupported schema {version}"),
         }
         if version < 2 {
@@ -46,6 +46,9 @@ impl Store {
         }
         if version < 7 {
             db.execute_batch(include_str!("../migrations/007.sql"))?;
+        }
+        if version < 8 {
+            db.execute_batch(include_str!("../migrations/008.sql"))?;
         }
         db.execute_batch(
             "CREATE TEMP TABLE backend_caps(backend TEXT PRIMARY KEY, slots INTEGER NOT NULL)",
@@ -115,6 +118,7 @@ impl Store {
             Retained{after}=>list(db,"SELECT task_id FROM runs JOIN tasks ON tasks.id=runs.task_id WHERE task_id>? AND lead=? AND state='approved' ORDER BY task_id LIMIT 100",params![after,actor]),
             Inspect{task}=>self.inspect(*task),
             Stats{project,by}=>crate::lifecycle::stats(db,project.as_deref(),*by),
+            Events{project,after,..}=>crate::lifecycle::events(db,project.as_deref(),*after),
             Logs{task,after,..}=>crate::lifecycle::logs(db,*task,*after),
             Cancel{task}=>self.cancel(actor,*task),
             Daemon { action: crate::DaemonAction::Stop } => {

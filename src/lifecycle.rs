@@ -97,6 +97,21 @@ pub fn stats(db: &Connection, project: Option<&str>, by: Group) -> Result<Value>
         WHERE (?1 IS NULL OR t.project=?1) GROUP BY {group} ORDER BY {group}"),[project])
 }
 
+pub fn events(db: &Connection, project: Option<&str>, after: i64) -> Result<Value> {
+    // Only terminal rows expose measurements. Replaying an earlier phase must
+    // never attribute future usage or an outcome to that phase.
+    list(db, "SELECT 1 version,x.id,t.id task_id,t.project,x.event_id,l.attempt,
+        coalesce(l.at_ms,CAST(round(unixepoch(e.created_at,'subsec')*1000) AS INTEGER)) at_ms,
+        coalesce('task.'||e.kind,'turn.'||l.phase) kind,a.backend,a.model,
+        f.outcome,max(0,f.started_ms-f.queued_ms) queue_ms,max(0,f.finished_ms-f.started_ms) duration_ms,
+        f.input_tokens,f.cached_tokens,f.output_tokens,f.cost_usd
+        FROM timeline x LEFT JOIN events e ON e.id=x.event_id LEFT JOIN turn_log l ON l.id=x.log_id
+        JOIN tasks t ON t.id=coalesce(e.task_id,l.task_id)
+        LEFT JOIN attempts a ON a.id=l.attempt
+        LEFT JOIN attempts f ON f.id=l.attempt AND l.phase IN ('submitted','blocked','failed','cancelled')
+        WHERE x.id>?1 AND (?2 IS NULL OR t.project=?2) ORDER BY x.id LIMIT 1000",params![after,project])
+}
+
 pub fn logs(db: &Connection, task: i64, after: i64) -> Result<Value> {
     let _: i64 = db
         .query_row("SELECT id FROM tasks WHERE id=?", [task], |r| r.get(0))
@@ -105,18 +120,35 @@ pub fn logs(db: &Connection, task: i64, after: i64) -> Result<Value> {
         FROM turn_log l JOIN attempts a ON a.id=l.attempt WHERE l.task_id=? AND l.id>? ORDER BY l.id LIMIT 1000",params![task,after])
 }
 
-pub async fn follow(home: &Path, actor: String, task: i64, auto: bool, json: bool) -> Result<()> {
+pub async fn follow(
+    home: &Path,
+    actor: String,
+    source: Command,
+    auto: bool,
+    json: bool,
+) -> Result<()> {
     let mut stream = daemon::subscribe(home, &actor, auto).await?;
-    let mut after = 0;
+    let mut after = match &source {
+        Command::Events { after, .. } | Command::Logs { after, .. } => *after,
+        _ => unreachable!(),
+    };
     loop {
         let value = daemon::call(
             home,
             Request {
                 actor: actor.clone(),
-                command: Command::Logs {
-                    task,
-                    follow: false,
-                    after,
+                command: match &source {
+                    Command::Logs { task, .. } => Command::Logs {
+                        task: *task,
+                        follow: false,
+                        after,
+                    },
+                    Command::Events { project, .. } => Command::Events {
+                        project: project.clone(),
+                        follow: false,
+                        after,
+                    },
+                    _ => unreachable!(),
                 },
             },
             false,

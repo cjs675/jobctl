@@ -196,6 +196,15 @@ enum Command {
         #[arg(skip)]
         after: i64,
     },
+    /// Replay task and worker metadata, optionally streaming JSON Lines
+    Events {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(i64).range(0..))]
+        after: i64,
+        #[arg(long)]
+        follow: bool,
+    },
     /// Summarize worker turns by backend, project or model
     Stats {
         #[arg(long)]
@@ -400,14 +409,14 @@ async fn run() -> Result<()> {
             )
             .await;
     }
-    if let Command::Logs {
-        task, follow: true, ..
-    } = command
-    {
+    if matches!(
+        command,
+        Command::Logs { follow: true, .. } | Command::Events { follow: true, .. }
+    ) {
         return lifecycle::follow(
             &home,
             actor,
-            task,
+            command,
             !no_start,
             json || !io::stdout().is_terminal(),
         )

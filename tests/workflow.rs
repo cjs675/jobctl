@@ -644,6 +644,7 @@ fn schema_upgrade_keeps_existing_opencode_sessions() {
     let jobs = run(h, &["runs"]);
     assert_eq!(jobs[0]["backend"], "opencode");
     assert_eq!(jobs[0]["session"], "ses_existing");
+    assert_eq!(run(h, &["events"])[0]["kind"], "task.assigned");
     assert_eq!(jobs[0]["phase"], "submitted");
     assert_eq!(run(h, &["history", "1"])[0]["preview"], "Audit");
 }
@@ -1443,7 +1444,7 @@ fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     let report = run(h, &["doctor", "--repo", path]);
     assert_eq!(report["workers"]["codex"]["limit"], 2);
     assert_eq!(report["workers"]["codex"]["available"], true);
-    assert_eq!(report["schema"], 7);
+    assert_eq!(report["schema"], 8);
     assert_eq!(report["repository"]["branch"], "main");
     run(
         h,
@@ -1499,4 +1500,70 @@ fn doctor_and_profiles_use_the_daemon_path_and_preserve_session_choices() {
     wait_phase(h, "1", "submitted");
     assert_eq!(run(h, &["inspect", "1"])["backend"], "codex");
     assert_eq!(run(h, &["profile", "list"]), serde_json::json!([]));
+}
+
+#[test]
+fn events_replay_private_metadata_after_restart_and_follow() {
+    use std::io::{BufRead, BufReader};
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start(h);
+    let task = launch(h, "codex", "Sensitive task");
+    wait_phase(h, &task, "submitted");
+    let events = run(h, &["events", "--project", "demo"]);
+    let rows = events.as_array().unwrap();
+    assert_eq!(rows[0]["kind"], "task.assigned");
+    assert!(
+        rows.windows(2)
+            .all(|w| w[0]["id"].as_i64() < w[1]["id"].as_i64())
+    );
+    let last = rows.last().unwrap();
+    assert_eq!(last["kind"], "turn.submitted");
+    assert_eq!(last["input_tokens"], 42);
+    assert!(last["duration_ms"].is_number());
+    assert!(rows.iter().all(|e| e["version"] == 1
+        && e["task_id"] == 1
+        && e.get("body").is_none()
+        && e.get("session").is_none()));
+    assert!(!events.to_string().contains("Sensitive"));
+    assert!(!events.to_string().contains("private intermediate"));
+    let cursor = last["id"].to_string();
+    drop(server);
+    let _again = start(h);
+    run(h, &["assign", "elsewhere", "other", "Hidden"]);
+    assert_eq!(
+        run(h, &["events", "--project", "demo", "--after", &cursor]),
+        serde_json::json!([])
+    );
+    let mut follower = Server(
+        cli(h)
+            .args([
+                "--no-start",
+                "events",
+                "--project",
+                "demo",
+                "--after",
+                &cursor,
+                "--follow",
+                "--json",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    run(h, &["approve", "1", "Secret"]);
+    let stdout = follower.0.stdout.take().unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(BufReader::new(stdout).lines().next()).ok());
+    let line = recv
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["kind"],
+        "task.approved"
+    );
+    assert!(!line.contains("Secret"));
 }

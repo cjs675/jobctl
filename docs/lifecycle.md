@@ -4,7 +4,7 @@ description: "Find a quiet worker, stop a turn, recover safely and measure the w
 ---
 
 <Note>
-  These features require the v0.4 development build on main. Before upgrading an existing home, finish active work, stop the old daemon and back up the entire directory. The first start migrates SQLite to schema 7. Older binaries cannot open that database. Use a separate private `JOBCTL_HOME` to try the build alongside v0.3.
+  These features require the v0.4 development build on main. Before upgrading an existing home, finish active work, stop the old daemon and back up the entire directory. The first start migrates SQLite to schema 8. Older binaries cannot open that database. Use a separate private `JOBCTL_HOME` to try the build alongside v0.3.
 </Note>
 
 ## Find out what happened
@@ -22,6 +22,17 @@ Replace 42 with your task ID. `doctor` checks Git, the client, daemon and execut
 In **Runs**, press **Enter** for a snapshot and **r** to refresh. A quiet turn has had no observed activity for the configured interval. CLI events and changes to the OpenCode message list are activity signals. A long tool call can look quiet. This signal alone never stops the worker.
 
 `logs` shows up to 1,000 phase transitions from the start of the task. Add `--follow` to drain history and wait for updates, including future attempts. With `--json` or a pipe each line is a JSON object. **Ctrl+C** stops the follower. Logs omit prompts, reports and tool output. Read the final event with `history` and `read` for failure details.
+
+## Export local telemetry
+
+```sh
+jobctl events --project demo --after 0 --json
+jobctl events --project demo --after 123 --follow --json
+```
+
+A snapshot returns up to 1,000 rows in an array. Follow mode drains every page and streams one JSON object per line when piped or run with `--json`. Save the last processed `id` and use it as the exclusive cursor for that home and filter. Stop with **Ctrl+C**. Reconnect after daemon restarts.
+
+Version 1 records include Unix milliseconds, project, task ID and kind. `task.*` tracks messages and decisions. `turn.*` tracks worker phases by attempt, backend and model. Sum only terminal turn rows for measured timing, usage and cost. Missing measurements are null. The stream excludes titles, message bodies, paths and session IDs. Project and model labels remain visible. Nothing is sent off this machine by jobctl.
 
 ## Cancel or recover
 
