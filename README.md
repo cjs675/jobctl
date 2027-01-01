@@ -11,7 +11,7 @@
 5. [Where it works](#where-it-works)
 6. [Architecture](#architecture)
 7. [Releases and upgrades](#releases-and-upgrades)
-8. [Product hypothesis](#product-hypothesis)
+8. [Product hypothesis](docs/product-hypothesis.md)
 
 ## Why jobctl?
 
@@ -40,7 +40,7 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 - **Separate edits.** Each dispatched task gets its own branch and [Git worktree](https://docs.jobctl.systems/worktrees).
 - **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard). The board loads new history incrementally.
 - **Searchable history.** Find past decisions with `jobctl recall`, even after a restart.
-- **A considered terminal UI.** The dashboard uses the Atelier palette by default, with selectable themes and a split task list and report view.
+- **Dashboard themes.** Press <kbd>t</kbd> to preview themes. The default on `main` is Atelier. In v0.5.0 it’s Mint. A saved theme takes precedence.
 
 ## How it works
 

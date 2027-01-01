@@ -51,7 +51,8 @@ def dashboard(binary, env, action):
             os.write(fd, b"m")
             expect(fd, b"Worker models")
             os.write(fd, b"\x1b")
-            expect(fd, b"\x1b")
+            # ANSI redraws also contain ESC. Wait for the Board footer before sending f.
+            expect(fd, b"dispatch")
             if json.loads(subprocess.check_output([binary, "runs"], env=env, timeout=10)):
                 raise RuntimeError("Opening the model picker launched a turn")
             os.write(fd, b"f")
@@ -72,9 +73,8 @@ def dashboard(binary, env, action):
             expect(fd, b"automatic")
             os.write(fd, b"y")
             expect(fd, b"Enabled")
-            os.write(fd, b"\x1b")
-            expect(fd, b"\x1b")
-            os.write(fd, b"\x10")
+            # q closes the update panel without the ambiguity of a standalone ESC.
+            os.write(fd, b"q\x10")
             expect(fd, b"Command palette")
             os.write(fd, b"/help\r")
             expect(fd, b"Keyboard shortcuts")
