@@ -48,6 +48,7 @@ const fn palette(name: &'static str, colors: [u32; 10]) -> Theme {
 #[rustfmt::skip]
 pub const THEMES:&[Theme]=&[
     //                         background, text, muted, border, selection, accent, info, success, warning, error
+    palette("Atelier",        [0x141816,0xe9e4d8,0x9a9c90,0x39413b,0x222924,0xc99a76,0x93a7b0,0x9aae97,0xcdae78,0xc9867c]),
     Theme { bg:Color::Reset, fg:Color::Reset, ..palette("Mint",
                              [0x121823,0xe2e8f0,0x8c9bb4,0x3d4c60,0x233848,0x67e8c3,0x8acbff,0x67e8c3,0xffd580,0xff8787]) },
     palette("Tokyo Night",   [0x1a1b26,0xc0caf5,0x98a4ce,0x51597c,0x292e42,0x7aa2f7,0x7dcfff,0x9ece6a,0xe0af68,0xf7768e]),

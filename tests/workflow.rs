@@ -549,13 +549,17 @@ fn theme_selection_is_local_persistent_and_validated() {
     let dir = home();
     let h = dir.path();
     let initial = run(h, &["theme"]);
-    assert_eq!(initial["theme"], "Mint");
+    assert_eq!(initial["theme"], "Atelier");
     let names = initial["available"].as_array().unwrap();
+    assert!(names.contains(&serde_json::json!("Atelier")));
     assert!(names.contains(&serde_json::json!("Terminal")));
     assert_eq!(run(h, &["theme", "tokyo-night"])["theme"], "Tokyo Night");
     assert!(failure(h, &["theme", "unknown"]).contains("jobctl theme"));
     assert_eq!(run(h, &["theme", "--json"])["theme"], "Tokyo Night");
-    assert_eq!(run(h, &["theme", "Mint"]), initial);
+    let mint = run(h, &["theme", "Mint"]);
+    assert_eq!(mint["theme"], "Mint");
+    assert_eq!(mint["available"], initial["available"]);
+    assert_eq!(run(h, &["theme", "--json"])["theme"], "Mint");
     assert!(!h.join("jobctl.db").exists());
 }
 

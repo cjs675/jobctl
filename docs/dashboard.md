@@ -59,7 +59,7 @@ To start with motion paused, run `JOBCTL_NO_MOTION=1 jobctl ui`. The animation u
 
 Press **f** from Board, Inbox or Runs, or run `jobctl live` directly. The monitor shows all projects in the current `JOBCTL_HOME`, independent of your dashboard filter. Opening it leaves messages unread and never starts a model turn.
 
-![Live activity in Mint, Dracula, Solarized Light and Gruvbox Dark with assignments, a worker call and submitted reports](./images/live.gif)
+![Live activity across terminal themes with assignments, a worker call and submitted reports](./images/live.gif)
 
 Each line connects the hub to one open task. The label shows the lead, worker and project. During automatic dispatch you can also see the backend and run phase. Moving strands indicate running work. Blocked tasks pulse in the warning color and failures use the error color. A pulse shows the newest delivery for each visible task since the last refresh. Approval removes the task from the map and stays in the feed.
 
@@ -132,7 +132,7 @@ Answers and revision requests on active worker sessions can consume model credit
 
 Press **t** to preview colors on the live dashboard. Use ↑ / ↓ or Tab to browse, or type part of a theme name. A check mark shows the saved choice. Enter saves the preview and Esc cancels it.
 
-The default is Mint. Choose **Terminal** to follow the ANSI palette in Rex or another terminal. The other presets are Tokyo Night, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark, Solarized Light and GitHub Light.
+The default is Atelier, a dark charcoal and warm neutral palette with a restrained terracotta accent. Choose **Terminal** to follow the ANSI palette in Rex or another terminal. Other presets are Mint, Tokyo Night, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark, Solarized Light and GitHub Light.
 
 You can also list or set themes without starting the daemon.
 

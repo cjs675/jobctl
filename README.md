@@ -18,7 +18,7 @@ One agent is fixing a cache bug. Another is writing a regression test. Which one
 
 The board shows both at a glance. Each task keeps its branch, conversation and review history together, so you can pick up where you left off without searching terminal scrollback.
 
-[![The jobctl live monitor tracks assignments, questions and worker reports across four terminal themes](docs/images/live.gif)](https://docs.jobctl.systems/dashboard)
+[![The jobctl live monitor tracks assignments, questions and worker reports across terminal themes](docs/images/live.gif)](https://docs.jobctl.systems/dashboard)
 
 ## Get started
 
@@ -39,6 +39,7 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 - **Separate edits.** Each dispatched task gets its own branch and [Git worktree](https://docs.jobctl.systems/worktrees).
 - **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard). The board loads new history incrementally.
 - **Searchable history.** Find past decisions with `jobctl recall`, even after a restart.
+- **A considered terminal UI.** The dashboard uses the Atelier palette by default, with selectable themes and a split task list and report view.
 
 ## How it works
 
