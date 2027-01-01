@@ -1,5 +1,8 @@
 # <img src="website/public/mark.svg" alt="" width="40" height="40" align="absmiddle"> jobctl
 
+[![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
+[![Docs](https://github.com/cjs675/jobctl/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/docs.yml)
+
 **Run coding agents in parallel from one terminal.** Give each agent a Git worktree, follow progress live, and decide what to merge.
 
 ## Table of contents
@@ -97,5 +100,3 @@ For an early, unvalidated concept for managed sandbox runs, see the [product hyp
 ---
 
 [↑ Back to contents](#table-of-contents) · [Documentation](https://docs.jobctl.systems) · [CLI reference](https://docs.jobctl.systems/cli) · [Development](docs/development.md) · [GPL-3.0](LICENSE)
-
-[![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
