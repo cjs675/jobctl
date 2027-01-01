@@ -11,6 +11,7 @@
 5. [Where it works](#where-it-works)
 6. [Architecture](#architecture)
 7. [Releases and upgrades](#releases-and-upgrades)
+8. [Product hypothesis](#product-hypothesis)
 
 ## Why jobctl?
 
@@ -69,6 +70,8 @@ Dashboard ─┘                              └── Worker CLIs + Git
 The [Ratatui dashboard](src/ui.rs) and CLI share a local [Tokio daemon](src/daemon.rs). The [store](src/store.rs) updates task state, history and full-text search in one transaction. Data lives in `~/.jobctl` by default.
 
 jobctl keeps unread deliveries, per-worker counts and project timelines indexed. [CI checks query performance](docs/development.md#query-performance) against 10,000 tasks and 60,000 timeline entries.
+
+For an early, unvalidated concept for managed sandbox runs, see the [product hypothesis](docs/product-hypothesis.md). It describes exploratory work only and is not part of the current release.
 
 ## Releases and upgrades
 
