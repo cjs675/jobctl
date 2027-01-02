@@ -30,7 +30,8 @@ jobs:
         env:
           REPO_URL: https://cjs675.github.io/jobctl
         run: |
-          export GNUPGHOME=$(mktemp -d)
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
           trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
           gpg --batch --passphrase '' --quick-generate-key "jobctl CI test" rsa3072 sign 1d
           SIGNING_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '$1=="fpr" {print $10; exit}')
