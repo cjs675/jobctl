@@ -79,9 +79,11 @@ For an early, unvalidated concept for managed sandbox runs, see the [product hyp
 
 ## Releases and upgrades
 
-The source on `main` is preparing v0.5.1 with the Crimson dashboard and a [Cargo package](packaging/crates.md). CI and release builds target Apple Silicon and Linux (x86_64 and ARM64). The published Homebrew release is v0.5.0.
+### [v0.5.1 on crates.io](https://crates.io/crates/jobctl/0.5.1) · Cargo
 
-### [v0.5.0](https://github.com/cjs675/jobctl/releases/latest) · Stable release
+Install the Crimson dashboard with `cargo install --locked jobctl` using stable Rust, a C compiler and Git. See the [Cargo installation notes](packaging/crates.md). CI and release builds on `main` target Apple Silicon and Linux (x86_64 and ARM64).
+
+### [v0.5.0](https://github.com/cjs675/jobctl/releases/tag/v0.5.0) · Homebrew and GitHub release
 
 - [Follow live worker output](docs/lifecycle.md#attach-to-a-worker) with `jobctl attach 1`. Add `--snapshot` to read recent output once.
 - Run `jobctl conflicts --watch` from the dispatch repository to [spot overlapping edits](docs/review.md#check-for-overlapping-edits) before review.
