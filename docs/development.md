@@ -44,6 +44,12 @@ To verify packages without drafting a release, run [Rust CI](https://github.com/
 
 To test packaging locally, run `cargo +stable build --release --locked` followed by `python3 .github/scripts/package.py`. The archive lands in `target/dist/`. On Linux, run `bash packaging/linux.sh target/dist/jobctl-vX.Y.Z-linux-x86_64.tar.gz` with the actual archive name. With Docker available and only one build in that directory, run `bash .github/scripts/test_packages.sh` to test the installs.
 
+## Homebrew tap sync
+
+The [Homebrew sync workflow](https://github.com/cjs675/jobctl/actions/workflows/homebrew.yml) runs on every push to `main` and when a release is published. It updates the tap only when the current `Cargo.toml` version is also the latest published stable release; unreleased commits do not become Homebrew installs. For macOS Intel, the formula builds from that release's source because the release workflow only packages Apple Silicon.
+
+Configure the `HOMEBREW_TAP_TOKEN` Actions secret in this repository with a fine-grained token scoped only to `cjs675/homebrew-tap` and the **Contents: read and write** permission. Formula commits then run the tap's normal Homebrew install tests.
+
 ## Publish container images
 
 The [Container image workflow](https://github.com/cjs675/jobctl/actions/workflows/container.yml) runs when a stable release is published. Run it manually on `main` to rebuild the latest stable release. Drafts and prereleases do not trigger publication.

@@ -79,6 +79,9 @@ For an early, unvalidated concept for managed sandbox runs, see the [product hyp
 
 ## Releases and upgrades
 
+The [Homebrew tap](docs/development.md#homebrew-tap-sync) follows published GitHub
+releases. Pushes to `main` only sync the formula after a matching stable release is published.
+
 ### Unreleased on `main`
 
 - [Automatic repairs](docs/cli.md#automatic-verification) respect worker and queue limits. If a repair would exceed the limit, the task blocks with the failed check and keeps its remaining repair budget.

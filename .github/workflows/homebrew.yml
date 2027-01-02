@@ -1,0 +1,97 @@
+name: Update Homebrew tap
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap-sync
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the latest matching stable release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          tag="v$version"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            event_tag=$(jq -r .release.tag_name "$GITHUB_EVENT_PATH")
+            if [[ "$event_tag" != "$tag" ]]; then
+              echo "Published tag $event_tag does not match Cargo.toml ($tag); skipping."
+              exit 0
+            fi
+          fi
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if [[ "$latest" != "$tag" ]]; then
+            echo "Latest stable release is $latest, not $tag; skipping."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check tap write credential
+        id: tap-token
+        if: steps.release.outputs.tag != ''
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$TOKEN" ]]; then
+            echo "::warning title=Homebrew sync not configured::Add the HOMEBREW_TAP_TOKEN repository secret with Contents read/write access to cjs675/homebrew-tap."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download release checksums and source
+        if: steps.release.outputs.tag != '' && steps.tap-token.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/jobctl-release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS --dir "$RUNNER_TEMP/jobctl-release"
+          curl --fail --location --retry 3 \
+            "https://github.com/cjs675/jobctl/archive/refs/tags/${TAG}.tar.gz" \
+            --output "$RUNNER_TEMP/jobctl-release/source.tar.gz"
+          sha256sum "$RUNNER_TEMP/jobctl-release/source.tar.gz" \
+            | cut -d ' ' -f 1 > "$RUNNER_TEMP/jobctl-release/source.sha256"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.tag != '' && steps.tap-token.outputs.available == 'true'
+        with:
+          repository: cjs675/homebrew-tap
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Update and push the formula
+        if: steps.release.outputs.tag != '' && steps.tap-token.outputs.available == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/update_homebrew_formula.py \
+            homebrew-tap/Formula/jobctl.rb "$TAG" \
+            "$RUNNER_TEMP/jobctl-release/SHA256SUMS" \
+            "$(cat "$RUNNER_TEMP/jobctl-release/source.sha256")"
+          git -C homebrew-tap diff --check
+          if git -C homebrew-tap diff --quiet -- Formula/jobctl.rb; then
+            echo "Homebrew formula already matches $TAG."
+            exit 0
+          fi
+          git -C homebrew-tap config user.name "github-actions[bot]"
+          git -C homebrew-tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C homebrew-tap add Formula/jobctl.rb
+          git -C homebrew-tap commit -m "ci: update jobctl to $TAG"
+          git -C homebrew-tap push origin HEAD:main
