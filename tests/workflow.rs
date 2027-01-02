@@ -2407,6 +2407,7 @@ fn automatic_verification_repairs_in_session_and_preserves_launch_plan() {
     assert_eq!(row["attempts"][2]["check_status"], "passed");
     assert_eq!(row["check_commit"], row["base"]);
     assert_eq!(run(h, &["board"])[0]["check_status"], "passed");
+    assert_eq!(run(h, &["board"])[0]["check_commit"], row["check_commit"]);
     let history = run(h, &["history", "1"]);
     assert_eq!(history[5]["kind"], "revision");
     assert!(
@@ -2418,6 +2419,58 @@ fn automatic_verification_repairs_in_session_and_preserves_launch_plan() {
     assert_eq!(history[6]["kind"], "submitted");
     assert!(!run(h, &["events"]).to_string().contains("diagnostic"));
     assert_eq!(run(h, &["approve", "1", "Reviewed"])["state"], "approved");
+}
+
+#[test]
+fn stale_verification_blocks_single_and_batch_integration() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start(h);
+    let repo = h.join("repo");
+    verification_project(h, 0, "true");
+    repo_git(&repo, &["add", "jobctl.toml"]);
+    repo_git(&repo, &["commit", "-m", "checks"]);
+    run(
+        h,
+        &[
+            "run",
+            "builder",
+            "Complete",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--auto-verify",
+        ],
+    );
+    wait_phase(h, "1", "submitted");
+    let row = run(h, &["inspect", "1"]);
+    let tree = Path::new(row["worktree"].as_str().unwrap());
+    let checked = row["check_commit"].as_str().unwrap();
+    run(h, &["approve", "1", "Reviewed"]);
+    let before = run(h, &["diff", "1"]);
+    std::fs::write(tree.join("later"), "changed after verification").unwrap();
+    repo_git(tree, &["add", "later"]);
+    repo_git(tree, &["commit", "-m", "later"]);
+    let diff = run(h, &["diff", "1"]);
+    let commit = diff["commit"].as_str().unwrap();
+    let integrate = ["integrate", "1", "--commit", commit, "--into", "main"];
+    let error = failure(h, &integrate);
+    assert!(error.contains("stale"), "{error}");
+    assert_eq!(before["check_commit"], checked);
+    assert_eq!(before["check_stale"], false);
+    assert_eq!(diff["check_commit"], checked);
+    assert_eq!(diff["check_stale"], true);
+    sibling(h, "2", "other");
+    run(h, &["approve", "2", "Reviewed"]);
+    let batch = ["integrate-many", "1", "2", "--into", "main"];
+    assert!(failure(h, &batch).contains("stale"));
+    assert_eq!(repo_git(&repo, &["rev-parse", "HEAD"]), checked);
+    let preview = run(h, &[&batch[..], &["--allow-stale-check"]].concat());
+    assert_eq!(preview["sources"][0]["check_stale"], true);
+    let id = preview["preview_id"].as_str().unwrap();
+    assert!(failure(h, &[&batch[..], &["--confirm", id]].concat()).contains("stale"));
+    run(h, &[&integrate[..], &["--allow-stale-check"]].concat());
+    assert_eq!(repo_git(&repo, &["rev-parse", "HEAD"]), commit);
 }
 
 #[test]

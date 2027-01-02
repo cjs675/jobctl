@@ -13,6 +13,9 @@ pub struct Batch {
     tasks: Vec<i64>,
     #[arg(long)]
     into: String,
+    /// Accept reviewed commits that differ from their automatically checked commits
+    #[arg(long)]
+    allow_stale_check: bool,
     /// Apply a reviewed preview, including the same order and checks
     #[arg(long, value_name = "PREVIEW_ID")]
     confirm: Option<String>,
@@ -41,6 +44,7 @@ impl Batch {
             .await?;
             approved(&row, actor)?;
             let tree = Tree::load(&row).await?;
+            tree.require_current_check(self.allow_stale_check)?;
             ensure!(
                 !self.into.is_empty() && tree.target == self.into,
                 "target branch changed or detached"
@@ -172,7 +176,8 @@ impl Batch {
                 }
                 return Err(error).with_context(|| format!("could not merge task {task}"));
             }
-            sources.push(json!({"task_id":task,"commit":tree.commit}));
+            sources.push(json!({"task_id":task,"commit":tree.commit,
+                "check_commit":tree.checked,"check_stale":tree.check_stale()}));
         }
         let commit = git(path, &["rev-parse", "HEAD"]).await?;
         ensure!(commit != first.head, "all tasks are already integrated");
@@ -244,6 +249,12 @@ pub fn print(data: &Value) {
             source["task_id"],
             output::field(source, "commit")
         );
+        if source["check_stale"] == true {
+            println!(
+                "    stale verification: checked {}",
+                output::field(source, "check_commit")
+            );
+        }
     }
     if let Some(sha) = data["integrated"].as_str() {
         println!("Integrated {sha}");

@@ -878,7 +878,13 @@ fn item(row: &Value, tab: usize, theme: Theme) -> ListItem<'static> {
         _ => format!("{}  {}", get("backend"), get("model")),
     };
     if let Some(check) = row["check_status"].as_str() {
-        detail = format!("checks {check} · {detail}");
+        let checked = field(row, "check_commit");
+        let sha = checked.get(..10).unwrap_or(&checked);
+        detail = if sha.is_empty() {
+            format!("checks {check} · {detail}")
+        } else {
+            format!("checks {check} {sha} · {detail}")
+        };
     }
     let title = get(if tab == 2 { "branch" } else { "title" });
     let color = theme.tint(&status);

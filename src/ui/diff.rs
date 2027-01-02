@@ -42,6 +42,7 @@ impl Diff {
                 .collect(),
             allowed: row["state"] == "approved"
                 && row["lead"] == actor
+                && data["check_stale"] != true
                 && data["truncated"] == false
                 && data["status"] == ""
                 && !get("target").is_empty(),
@@ -61,7 +62,7 @@ impl Diff {
         );
         ensure!(tree.head == self.head, "target changed. Review again");
         let mut receipt = tree
-            .integrate(&row, &client.actor, &self.commit, &self.target)
+            .integrate(&row, &client.actor, &self.commit, &self.target, false)
             .await?;
         crate::dependencies::after_merge(client.home, &client.actor, &tree.waiting, &mut receipt)
             .await;
@@ -162,6 +163,13 @@ mod tests {
         d.input(&client, KeyCode::Esc).await.unwrap();
         assert!(!d.confirm);
         assert!(!Diff::new(1, &row, "other", &data).allowed);
+        data["check_stale"] = json!(true);
+        data["check_commit"] = json!("checked-commit");
+        let stale = Diff::new(1, &row, "lead", &data);
+        assert!(!stale.allowed);
+        assert!(stale.lines.join("\n").contains("checked-commit"));
+        assert!(stale.lines.join("\n").contains("stale"));
+        data["check_stale"] = json!(false);
         data["truncated"] = json!(true);
         assert!(!Diff::new(1, &row, "lead", &data).allowed);
     }

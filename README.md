@@ -82,6 +82,7 @@ For an early, unvalidated concept for managed sandbox runs, see the [product hyp
 ### Unreleased on `main`
 
 - Automatic repairs respect worker and queue limits. If the queue is full, the task blocks with the failed check and keeps its remaining repair budget.
+- Review shows the checked commit. A newer commit requires an explicit `--allow-stale-check` on the CLI after fresh review and verification.
 
 ### [v0.5.1 on crates.io](https://crates.io/crates/jobctl/0.5.1) · Cargo
 

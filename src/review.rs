@@ -31,6 +31,9 @@ pub enum Action {
     /// Fast-forward the checked-out target branch to an approved, reviewed commit
     Integrate {
         task: i64,
+        /// Accept a reviewed commit that differs from the automatically checked commit
+        #[arg(long)]
+        allow_stale_check: bool,
         #[arg(long)]
         commit: String,
         #[arg(long)]
@@ -63,6 +66,7 @@ pub struct Tree {
     tree: PathBuf,
     base: String,
     pub commit: String,
+    checked: Option<String>,
     pub target: String,
     pub head: String,
     pub waiting: Vec<i64>,
@@ -153,6 +157,7 @@ impl Tree {
             tree,
             base,
             commit,
+            checked: row["check_commit"].as_str().map(str::to_owned),
             target,
             head,
             waiting: row["waiting_tasks"]
@@ -162,6 +167,20 @@ impl Tree {
                 .filter_map(Value::as_i64)
                 .collect(),
         })
+    }
+
+    fn check_stale(&self) -> bool {
+        self.checked.as_ref().is_some_and(|sha| sha != &self.commit)
+    }
+
+    fn require_current_check(&self, allow_stale: bool) -> Result<()> {
+        ensure!(
+            allow_stale || !self.check_stale(),
+            "stale verification: checked {}, current {}. Review and verify again before using --allow-stale-check.",
+            self.checked.as_deref().unwrap_or_default(),
+            self.commit
+        );
+        Ok(())
     }
 
     pub async fn diff(&self) -> Result<Value> {
@@ -176,7 +195,8 @@ impl Tree {
             "commit changed during review"
         );
         Ok(
-            json!({"commit":self.commit,"target":self.target,"target_head":self.head,"base":self.base,
+            json!({"commit":self.commit,"check_commit":self.checked,"check_stale":self.check_stale(),
+            "target":self.target,"target_head":self.head,"base":self.base,
             "waiting_tasks":self.waiting,"status":status,"patch":patch,"truncated":truncated,"repo":self.repo,"worktree":self.tree}),
         )
     }
@@ -187,8 +207,10 @@ impl Tree {
         actor: &str,
         commit: &str,
         into: &str,
+        allow_stale: bool,
     ) -> Result<Value> {
         approved(row, actor)?;
+        self.require_current_check(allow_stale)?;
         ensure!(
             commit == self.commit,
             "worktree commit changed. Review the full commit ID with jobctl diff"
@@ -394,8 +416,15 @@ impl Action {
                 run_checks(&tree.tree, &checks)?;
                 json!({"task_id":task,"passed":true})
             }
-            Self::Integrate { commit, into, .. } => {
-                let mut receipt = tree.integrate(&row, actor, &commit, &into).await?;
+            Self::Integrate {
+                commit,
+                into,
+                allow_stale_check,
+                ..
+            } => {
+                let mut receipt = tree
+                    .integrate(&row, actor, &commit, &into, allow_stale_check)
+                    .await?;
                 crate::dependencies::after_merge(home, actor, &tree.waiting, &mut receipt).await;
                 receipt
             }
@@ -424,8 +453,18 @@ fn waiting_notice(data: &Value) -> String {
 
 pub fn preview(data: &Value) -> String {
     let get = |key: &str| data[key].as_str().unwrap_or("");
+    let verification = data["check_commit"]
+        .as_str()
+        .map_or_else(String::new, |sha| {
+            let warning = if data["check_stale"] == true {
+                " (stale)"
+            } else {
+                ""
+            };
+            format!("checked {sha}{warning}\n")
+        });
     format!(
-        "{}{}  →  {} [{}]\ncommit {}\nbase   {}\n{}\n{}{}",
+        "{}{}  →  {} [{}]\ncommit {}\n{verification}base   {}\n{}\n{}{}",
         waiting_notice(data),
         get("worktree"),
         get("repo"),

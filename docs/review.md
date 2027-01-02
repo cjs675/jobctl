@@ -54,6 +54,8 @@ Commit any intended edits in the worker checkout and review again before integra
 
 In the dashboard, **D** opens a snapshot. Scroll with **j/k**, PgUp or PgDn. For an approved, clean, untruncated preview, **i** then **y** requests integration. A changed worker commit or target requires a new review.
 
+On `main`, the diff shows the commit that passed automatic verification. If the worker branch has moved, the result is stale and the dashboard disables integration. Review the new commit and rerun checks with `jobctl verify 42 --configured`. Manual checks leave the original automatic result in history. To proceed, add `--allow-stale-check` to `integrate` or to both the preview and confirmation of `integrate-many`.
+
 ## Check for overlapping edits
 
 **New in v0.5.0.** Run `jobctl conflicts` in the repository you dispatched from, or pass `--repo DIR`. Use `jobctl conflicts --watch` to repeat the scan every two seconds and print only changed reports. Press **Ctrl+C** to stop.

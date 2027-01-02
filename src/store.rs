@@ -329,7 +329,10 @@ fn board(db: &Connection, scope: &Scope) -> Result<Value> {
     list(
         db,
         &format!(
-            "SELECT id AS task_id,project,title,lead,worker,state,check_status,waiting_on FROM tasks
+            "SELECT id AS task_id,project,title,lead,worker,state,check_status,waiting_on,
+                    CASE WHEN check_status='passed' THEN (
+                        SELECT check_commit FROM attempts WHERE task_id=tasks.id ORDER BY id DESC LIMIT 1
+                    ) END AS check_commit FROM tasks
          WHERE {filter} AND (?2 IS NULL OR worker=?2)
          ORDER BY id DESC LIMIT 100"
         ),
