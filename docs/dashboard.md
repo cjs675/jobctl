@@ -45,6 +45,8 @@ These controls are new in v0.4.
 - In **Runs**, press **Enter** or choose `/inspect` for a [turn snapshot](/lifecycle). Press **r** to refresh it, **x** to request cancellation or **R** to retry a failed or cancelled attempt. Confirm with **y**. Esc backs out.
 - Press **D** or choose `/diff` on a dispatched task for a [Git preview](/review#review-from-jobctl). Press **j** or **k** to scroll and Esc to close.
 
+On `main`, the Board shows the first ten characters of the commit that passed automatic checks. Press **D** to compare the full checked commit with the current one. If they differ, the preview marks the check as stale and disables integration. See [review from jobctl](/review#review-from-jobctl) for the CLI steps.
+
 ## Read the dashboard
 
 The ribbon uses your theme's colors. It moves faster when the filtered Board includes running tasks or Runs includes queued, preparing or watching workers. The spinner identifies those rows. The ribbon picks up the theme's error, warning or success color for failures, blocked tasks or questions, and submissions, in that order of priority. Board counts running tasks in the loaded list, and the Inbox badge shows unread events. On an expanded Runs screen, the header shows active and waiting turns against the [daemon limits](/cli#worker-limits), even when you filter the list.

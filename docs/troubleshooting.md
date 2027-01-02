@@ -19,6 +19,8 @@ If the client disconnects during a write, inspect history before retrying. With 
 
 Check `jobctl daemon status` and `jobctl runs`. A turn already marked `queued` will start on its own. If the daemon explicitly rejected your request, retry it after a worker submits, blocks or fails. A rejected dashboard launch creates no task. A rejected answer or revision leaves its original event available for review.
 
+On `main`, a failed check can leave a task blocked with `Worker queue full` if its [automatic repair](/cli#automatic-verification) would exceed the queue limit. The repair budget stays intact. When capacity frees up, answer the question on Board or Inbox, or run `jobctl answer 42 "Fix the failed check and resubmit"` with the actual task ID. This starts another paid turn.
+
 To change the [worker limits](/cli#worker-limits), wait for queued and active turns to finish, then restart the daemon with the new settings. If a worker is stuck, inspect its worktree and session before taking action.
 
 ## Too many waiting clients
