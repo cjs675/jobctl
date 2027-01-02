@@ -3,9 +3,11 @@ name = "jobctl"
 version = "0.5.1"
 edition = "2024"
 description = "Run coding agents in parallel Git worktrees and review their work from one terminal"
+homepage = "https://docs.jobctl.systems"
 repository = "https://github.com/cjs675/jobctl"
+documentation = "https://docs.rs/jobctl"
 license = "GPL-3.0-only"
-readme = "packaging/crates.md"
+readme = "README.md"
 categories = ["command-line-utilities", "development-tools"]
 keywords = ["agents", "git", "worktree", "cli", "tui"]
 include = [
@@ -15,7 +17,7 @@ include = [
     "tests/*.py",
     "/Cargo.lock",
     "/LICENSE",
-    "packaging/crates.md",
+    "/README.md",
 ]
 
 [dependencies]

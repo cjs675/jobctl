@@ -1,20 +1,101 @@
 # <img src="website/public/mark.svg" alt="" width="40" height="40" align="absmiddle"> jobctl
 
+[![Crates.io Version](https://img.shields.io/crates/v/jobctl.svg)](https://crates.io/crates/jobctl)
+[![docs.rs](https://img.shields.io/docsrs/jobctl)](https://docs.rs/jobctl)
 [![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
-[![Docs](https://github.com/cjs675/jobctl/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/docs.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-**Run coding agents in parallel from one terminal.** Give each agent a Git worktree, follow progress live, and decide what to merge.
+**Run coding agents in parallel Git worktrees and review their work from one terminal.**
+
+Give each agent a dedicated Git worktree, follow live progress and questions across projects, and review and cherry-pick diffs before merging.
+
+| Crate | Latest Release | Documentation | License | Edition |
+| :--- | :--- | :--- | :--- | :--- |
+| [**`jobctl`**](https://crates.io/crates/jobctl) | [![Crates.io Version](https://img.shields.io/crates/v/jobctl.svg)](https://crates.io/crates/jobctl) | [![docs.rs](https://img.shields.io/docsrs/jobctl)](https://docs.rs/jobctl) | [GPL-3.0-only](LICENSE) | Rust 2024 (1.85+) |
+
+```sh
+cargo install --locked jobctl   # install CLI & TUI dashboard from crates.io
+```
 
 ## Table of contents
 
-1. [Why jobctl?](#why-jobctl)
-2. [Get started](#get-started)
-3. [Features](#features)
-4. [How it works](#how-it-works)
-5. [Where it works](#where-it-works)
-6. [Architecture](#architecture)
-7. [Releases and upgrades](#releases-and-upgrades)
-8. [Product hypothesis](docs/product-hypothesis.md)
+1. [Installation](#installation)
+2. [Quick Start](#quick-start)
+3. [Key Features](#key-features)
+4. [Why jobctl?](#why-jobctl)
+5. [Architecture & Design Notes](#architecture--design-notes)
+6. [Supported Environments](#supported-environments)
+7. [Releases & Upgrades](#releases-and-upgrades)
+8. [License](#license)
+
+## Installation
+
+### Cargo (crates.io)
+
+Install the pre-compiled binary via Cargo from [crates.io](https://crates.io/crates/jobctl) (requires stable Rust, a C compiler for bundled SQLite, and Git):
+
+```sh
+cargo install --locked jobctl
+```
+
+Add as a dependency to your Cargo project:
+
+```sh
+cargo add jobctl
+```
+
+Or specify in `Cargo.toml`:
+
+```toml
+[dependencies]
+jobctl = "0.5.1"
+```
+
+Crate documentation is available at [docs.rs/jobctl](https://docs.rs/jobctl).
+
+### Homebrew (macOS / Linux)
+
+```sh
+brew install cjs675/tap/jobctl
+```
+
+### Linux Packages & Docker
+
+Prebuilt packages (`.deb`, `.rpm`, `.apk`) and Docker containers are available. See the [Installation Guide](https://docs.jobctl.systems/install).
+
+## Quick Start
+
+Launch the fullscreen dashboard:
+
+```sh
+jobctl
+```
+
+Press <kbd>n</kbd> to dispatch a new task, <kbd>f</kbd> to follow live activity, <kbd>p</kbd> to inspect projects, <kbd>t</kbd> to switch themes, or <kbd>q</kbd> to close the dashboard while workers continue in the background.
+
+Or coordinate workers directly from your shell:
+
+```sh
+# 1. Create a task in an isolated Git worktree
+jobctl run builder "Refactor database connection pool and add timeout"
+
+# 2. Follow live streaming output and answer questions
+jobctl follow 1
+
+# 3. Inspect git diff and review changes before merging
+jobctl review 1
+```
+
+[Try a manual handoff](https://docs.jobctl.systems/quickstart) without a model account. Automatic dispatch uses your installed worker CLI (Claude Code, OpenCode, Codex, GitHub Copilot).
+
+## Key Features
+
+- **Separate worktree edits:** Each task runs in its own temporary [Git worktree](https://docs.jobctl.systems/worktrees). Your working branch stays untouched until you merge.
+- **Mix agents:** Supports [nine agent backends](https://docs.jobctl.systems/workers), including Claude Code, OpenCode, Codex, Pi, and GitHub Copilot.
+- **Unified inbox & dashboard:** Answer questions, inspect reports, and manage tasks across multiple repositories from a single Ratatui TUI.
+- **Verification gates & auto-repair:** Run pre-merge test plans (`--auto-verify`) with configurable retry budgets for self-healing edits.
+- **Interactive diff review:** Review per-file changes, spot conflicts with `jobctl conflicts --watch`, and cherry-pick or squash into your target branch.
+- **Crash-resilient local daemon:** Background Unix domain socket server backed by transactional SQLite with full-text search (FTS5).
 
 ## Why jobctl?
 
@@ -81,6 +162,9 @@ For an early, unvalidated concept for managed sandbox runs, see the [product hyp
 
 The [Homebrew tap](docs/development.md#homebrew-tap-sync) follows published GitHub
 releases. Pushes to `main` only sync the formula after a matching stable release is published.
+Pushes to `main` cache compiled dependencies for check jobs; release and package
+jobs build from scratch, so this affects CI only, not published releases. See
+[build and test](docs/development.md#build-and-test).
 
 ### Unreleased on `main`
 
@@ -111,9 +195,10 @@ Install the Crimson dashboard with `cargo install --locked jobctl` using stable 
 - `jobctl perf --watch` shows queue pressure, resource use and recent latency. Stats run on a separate SQLite reader with indexes for weekly and project reports.
 - `jobctl gc` [previews reclaimable worktree space](docs/review.md#retire-a-worktree). Removal requires a task ID and confirmation.
 
+## License
+
+This project is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only).
+
 ---
 
 [↑ Back to contents](#table-of-contents) · [Documentation](https://docs.jobctl.systems) · [CLI reference](https://docs.jobctl.systems/cli) · [Development](docs/development.md) · [GPL-3.0](LICENSE)
-
-
-Rust CI on `main` caches compiled dependencies. This affects CI only, not published releases. See [build and test](docs/development.md#build-and-test).

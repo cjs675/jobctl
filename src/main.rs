@@ -1,3 +1,52 @@
+//! # jobctl
+//!
+//! Run coding agents in parallel Git worktrees and review their work from one terminal.
+//!
+//! `jobctl` is a local, model-agnostic development orchestration control plane. It coordinates
+//! coding agents (Claude Code, OpenCode, Codex, Pi, or custom scripts), assigns them dedicated
+//! Git worktrees, tracks progress, streams unified telemetry, and provides interactive diff
+//! review and merge workflows before changes land on your main branch.
+//!
+//! ## Key Capabilities
+//!
+//! - **Parallel Worktree Isolation**: Every worker runs in an independent, temporary Git worktree so branches stay clean.
+//! - **Unified Terminal Dashboard**: Fullscreen TUI built on Ratatui with split-pane inspector, real-time activity feeds, and multiple themes (Crimson, Ember, Slate, Nord).
+//! - **Model-Agnostic Supervision**: Manages diverse agent CLIs with structured heartbeats, timeouts, turn-based input/output, and automatic cleanup.
+//! - **Integrated Code Review**: Interactive diff viewer with per-file cherry-picking, conflict detection, verification gates, and squash/merge controls.
+//! - **Local Daemon & SQLite Store**: Crash-resilient Unix domain socket daemon with transactional state recording.
+//!
+//! ## Installation
+//!
+//! ```bash
+//! cargo install --locked jobctl
+//! ```
+//!
+//! ## Quick Start
+//!
+//! Launch the interactive dashboard:
+//!
+//! ```bash
+//! jobctl
+//! ```
+//!
+//! Or run commands directly via the CLI:
+//!
+//! ```bash
+//! # Create a task with an isolated git branch and worktree
+//! jobctl task create "refactor database migration runner"
+//!
+//! # Dispatch a worker (e.g. opencode, codex) to the task
+//! jobctl dispatch <task_id> --worker opencode
+//!
+//! # Follow live progress
+//! jobctl follow <task_id>
+//!
+//! # Review git diff and merge
+//! jobctl review <task_id>
+//! ```
+//!
+//! For complete documentation, visit [docs.jobctl.systems](https://docs.jobctl.systems).
+
 mod attach;
 mod config;
 mod daemon;
