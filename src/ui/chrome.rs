@@ -14,6 +14,7 @@ fn navigation(f: &mut Frame, area: Rect, app: &App, theme: Theme, brand: bool) {
         let badge = match (i, app.unread) {
             (1, 50..) => " 50+".to_owned(),
             (1, n) if n > 0 => format!(" {n}"),
+            (0 | 2, _) if i == app.tab && !app.rows.is_empty() => format!(" {}", app.rows.len()),
             _ => String::new(),
         };
         let tab = Span::raw(format!(" {} {name}{badge} ", i + 1));
@@ -110,6 +111,12 @@ impl App {
                 );
             }
             navigation(f, nav, self, theme, false);
+            f.render_widget(
+                Line::from(format!("theme {}  ", theme.name))
+                    .fg(theme.muted)
+                    .right_aligned(),
+                Rect::new(stats.x, nav.y, stats.width, 1),
+            );
             band
         } else {
             navigation(f, top, self, theme, !self.empty());
@@ -216,7 +223,7 @@ impl App {
         if self.history.len() > 1 {
             add("←→/hl", "history");
         }
-        add("Tab", "switch");
+        add("1-3/Tab", "tabs");
         if !self.rows.is_empty() {
             add("↑↓/jk", "move");
             add("PgUp/Dn", "scroll");

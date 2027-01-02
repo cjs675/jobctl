@@ -25,7 +25,7 @@ In v0.5.0, the board shows [waiting tasks](/cli#task-dependencies) with their pr
 
 The sidebar shows open task counts by project. Worker symbols show blocked `?`, submitted `◆`, running `●`, assigned `○` or approved `✓` work in that priority order. Totals below the tree cover all projects. The live monitor also covers all projects.
 
-**Layout.** Press **Ctrl+S** or choose `/sidebar` to show or hide the sidebar. It appears alongside the dashboard at 122 columns by 18 rows or larger when tasks exist. On smaller screens, `p` opens a temporary project list.
+**Layout.** On `main`, the dashboard opens with two panes by default. Press **p** for the project list. Press **Ctrl+S** or choose `/sidebar` to pin or hide the sidebar. When pinned, it appears at 122 columns by 18 rows or larger when tasks exist. In v0.5.0 the sidebar is pinned by default.
 
 Press `z` to fill the dashboard with the selected task, inbox message or run. Use `j` / `k` to change rows and `h` / `l` to browse task history. Press `z` or Esc to return. jobctl saves the sidebar and focus preferences in `$JOBCTL_HOME/layout.json`. The selected project and worker only apply to the current session.
 
@@ -132,7 +132,7 @@ Answers and revision requests on active worker sessions can consume model credit
 
 Press **t** to preview colors on the live dashboard. Use ↑ / ↓ or Tab to browse, or type part of a theme name. A check mark shows the saved choice. Enter saves the preview and Esc cancels it.
 
-The default is Atelier, a dark charcoal and warm neutral palette with a restrained terracotta accent. Choose **Terminal** to follow the ANSI palette in Rex or another terminal. Other presets are Mint, Tokyo Night, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark, Solarized Light and GitHub Light.
+The default on `main` is Crimson, with a black background and red accents. Atelier is also available on `main`. In v0.5.0 the default is Mint. Choose **Terminal** to follow the ANSI palette in Rex or another terminal. Other presets are Tokyo Night, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark, Solarized Light and GitHub Light.
 
 You can also list or set themes without starting the daemon.
 

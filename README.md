@@ -43,7 +43,7 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 - **Separate edits.** Each dispatched task gets its own branch and [Git worktree](https://docs.jobctl.systems/worktrees).
 - **One inbox.** Answer questions and review submissions across projects in the [dashboard](https://docs.jobctl.systems/dashboard). The board loads new history incrementally.
 - **Searchable history.** Find past decisions with `jobctl recall`, even after a restart.
-- **Dashboard themes.** Press <kbd>t</kbd> to preview themes. The default on `main` is Atelier. In v0.5.0 it’s Mint. A saved theme takes precedence.
+- **Dashboard layout.** On `main`, the two panes use the red and black Crimson theme by default. Press <kbd>p</kbd> for projects, <kbd>Ctrl+S</kbd> to pin the sidebar or <kbd>t</kbd> to preview themes. Saved preferences take precedence. Homebrew v0.5.0 defaults to Mint and shows the sidebar on wide terminals.
 
 ## How it works
 

@@ -549,7 +549,7 @@ fn theme_selection_is_local_persistent_and_validated() {
     let dir = home();
     let h = dir.path();
     let initial = run(h, &["theme"]);
-    assert_eq!(initial["theme"], "Atelier");
+    assert_eq!(initial["theme"], "Crimson");
     let names = initial["available"].as_array().unwrap();
     assert!(names.contains(&serde_json::json!("Atelier")));
     assert!(names.contains(&serde_json::json!("Terminal")));

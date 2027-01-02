@@ -905,7 +905,7 @@ fn panel(title: String, theme: Theme) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(theme.border))
-        .title(format!(" {title} ").fg(theme.muted).bold())
+        .title(format!(" {title} ").fg(theme.fg).bold())
         .padding(ratatui::widgets::Padding::horizontal(1))
 }
 
@@ -1080,7 +1080,9 @@ impl App {
         ribbon: &mut motion::Ribbon,
     ) {
         let [left, right] = if wide {
-            Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(body)
+            Layout::horizontal([Constraint::Percentage(43), Constraint::Fill(1)])
+                .spacing(2)
+                .areas(body)
         } else {
             Layout::vertical([
                 Constraint::Length(if body.height >= 18 { 8 } else { 5 }),
@@ -1169,24 +1171,34 @@ impl App {
                 if value.is_empty() {
                     value = if key == "model" { "default" } else { "pending" }.into()
                 }
-                lines.push(Line::from(key.fg(theme.muted)));
-                lines.push(Line::from(value));
-                lines.push(Line::default());
+                lines.push(Line::from(vec![
+                    format!("{key:<10}").fg(theme.muted),
+                    if key == "phase" {
+                        let color = theme.tint(&value);
+                        value.fg(color)
+                    } else {
+                        value.into()
+                    },
+                ]));
             }
             format!("Run  #{}", row["task_id"])
         } else {
             let e = &self.event;
             let kind = field(e, "kind");
-            lines.push(Line::from(vec![
-                kind.clone().fg(theme.tint(&kind)).bold(),
-                format!("    {} → {}", field(e, "sender"), field(e, "recipient")).into(),
-            ]));
+            let route = format!("{} → {}", field(e, "sender"), field(e, "recipient"));
+            let event = kind.clone().fg(theme.tint(&kind)).bold();
+            if area.width < 50 {
+                lines.push(Line::from(vec![event, "  ".into(), route.into()]));
+            } else {
+                lines.push(Line::from(vec!["event     ".fg(theme.muted), event]));
+                lines.push(Line::from(vec!["route     ".fg(theme.muted), route.into()]));
+            }
             let time = field(e, "created_at");
             let utc = time
                 .get(..19)
                 .map(|stamp| format!("{} UTC", stamp.replace('T', " ")))
                 .unwrap_or(time);
-            lines.push(Line::from(utc).fg(theme.muted));
+            lines.push(Line::from(vec!["time      ".fg(theme.muted), utc.into()]));
             lines.push(Line::default());
             let position = self
                 .event_index()
@@ -1384,6 +1396,10 @@ mod tests {
         app.workspace.update(vec![group("beta")]);
         app.replace(vec![json!({"task_id":7,"title":"Keep this title"})]);
         app.event = json!({"task_id":7,"body":"A long report"});
+        assert!(!screen(&mut app, 122, 18).contains("All projects"));
+        app.input(&client, KeyEvent::new(Char('s'), KeyModifiers::CONTROL))
+            .await
+            .unwrap();
         assert!(screen(&mut app, 122, 18).contains("All projects"));
         assert!(!screen(&mut app, 121, 18).contains("All projects"));
         app.workspace.open();
@@ -1415,7 +1431,7 @@ mod tests {
         assert_eq!(app.workspace.scope.project.as_deref(), Some("beta"));
         assert!(app.workspace.prefs.collapsed);
         std::fs::write(dir.path().join("layout.json"), "{").unwrap();
-        assert!(!Workspace::load(dir.path()).prefs.collapsed);
+        assert!(Workspace::load(dir.path()).prefs.collapsed);
     }
     #[tokio::test]
     async fn vim_keys_navigate_without_dispatching_or_editing_text() {

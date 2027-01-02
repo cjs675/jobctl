@@ -10,11 +10,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, path::Path};
 
-#[derive(Default, Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
     pub collapsed: bool,
     pub focus: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            collapsed: true,
+            focus: false,
+        }
+    }
 }
 
 impl Preferences {

@@ -165,7 +165,7 @@ const LOGO: [&str; 4] = [
 
 pub(super) fn logo(frame: &mut Frame, area: Rect, theme: Theme) {
     for (i, row) in LOGO.iter().enumerate() {
-        let color = blend(theme.accent, theme.info, i as f32 / 3.0);
+        let color = blend(theme.accent, theme.muted, i as f32 / 3.0);
         frame.render_widget(
             Line::from(*row).fg(color).centered(),
             Rect::new(area.x, area.y + i as u16, area.width, 1),
