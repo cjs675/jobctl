@@ -1466,6 +1466,39 @@ fn lifecycle_request_keys_are_atomic() {
 }
 
 #[test]
+fn cancellation_stops_group_when_worker_exits_first() {
+    use std::{io::Read, os::unix::net::UnixListener};
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start_with(h, &["--max-workers", "1"]);
+    let listener = UnixListener::bind(h.join("probe.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let id = launch(h, "codex", "Hold with child");
+    wait_phase(h, &id, "watching");
+    let mut probe = (0..100)
+        .find_map(|_| match listener.accept() {
+            Ok((stream, _)) => Some(stream),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                sleep(Duration::from_millis(10));
+                None
+            }
+            Err(e) => panic!("probe failed: {e}"),
+        })
+        .expect("child never connected");
+    probe
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    run(h, &["cancel", &id]);
+    wait_phase(h, &id, "cancelled");
+    assert_eq!(
+        probe.read(&mut [0]).expect("child survived cancellation"),
+        0
+    );
+    assert_eq!(run(h, &["daemon", "status"])["active"], 0);
+}
+
+#[test]
 fn lifecycle_timeout_frees_capacity() {
     let dir = home();
     let h = dir.path();

@@ -467,7 +467,7 @@ impl Run {
             }
         };
         // A cancelled stream future leaves the child owned by this supervisor.
-        self.stop_child().await;
+        let stopped = self.stop_child().await;
         let change = match result {
             None | Some(Err(())) => {
                 let detail = if self.backend == Backend::Opencode && self.remote_sent {
@@ -479,6 +479,8 @@ impl Run {
                     } else {
                         "OpenCode interrupt unconfirmed. Remote work may continue. Inspect session."
                     }
+                } else if stopped.is_err() {
+                    "Local stop unconfirmed. Check the process group and worktree before retrying."
                 } else {
                     "Stopped local turn. Inspect the worktree and any external activity."
                 };

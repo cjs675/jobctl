@@ -64,7 +64,7 @@ jobctl inspect 42
 jobctl history 42
 ```
 
-Only the lead can cancel or retry. A queued turn is cancelled immediately. Active turns first report `cancelling`. jobctl asks the local process group to terminate, waits up to one second for its leader, then forces termination if the leader is still running. For an OpenCode prompt it requests a session interrupt. External jobs, detached processes and remote inference may continue. Check the session and worktree before repeating work.
+Only the lead can cancel or retry. A queued turn is cancelled immediately. Active turns first report `cancelling`. On `main`, jobctl gives the local process group one second to exit, then sends a forced stop to the group even if its leader exited first. For an OpenCode prompt it requests a session interrupt. External jobs, detached processes and remote inference may continue. Check the session and worktree before repeating work.
 
 Cancellation blocks the task and keeps its worktree if one was created. A timeout has phase `failed` and attempt outcome `timeout`. After cancellation or failure, choose one path.
 

@@ -75,25 +75,30 @@ impl Run {
         responded
     }
 
-    pub(super) async fn stop_child(&mut self) {
+    pub(super) async fn stop_child(&mut self) -> Result<()> {
         let Some(mut child) = self.child.take() else {
-            return;
+            return Ok(());
         };
-        let Some(pid) = child.id() else { return };
-        // SAFETY: the unreaped child leads its own process group. Signal only that group.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGTERM);
-        }
-        if tokio::time::timeout(std::time::Duration::from_secs(1), child.wait())
-            .await
-            .is_err()
-        {
-            // Still unreaped, so the process group ID cannot have been recycled.
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
+        let Some(pid) = child.id() else { return Ok(()) };
+        let signal = |sig| {
+            // SAFETY: the worker was spawned as its own group leader. Keep it
+            // unreaped through both signals so its PID cannot be reused.
+            if unsafe { libc::kill(-(pid as i32), sig) } == 0 {
+                return Ok(true);
             }
-            let _ = child.kill().await;
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(false);
+            }
+            Err(error)
+        };
+        // Waiting for the leader here would miss descendants that outlive it.
+        if signal(libc::SIGTERM)? {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            signal(libc::SIGKILL)?;
         }
+        child.wait().await?;
+        Ok(())
     }
 
     pub(super) async fn cli_turn(&mut self, tx: &Mailbox) -> Result<Progress> {

@@ -115,6 +115,21 @@ assert "never push" in prompt and prompt not in args
 with Path(".prompts").open("a") as f:
     f.write(json.dumps(prompt) + "\n")
 
+if prompt.endswith("Hold with child"):
+    import signal
+    import subprocess
+    import time
+    # The worker exits on TERM, but its child stays in the same process group.
+    subprocess.Popen([sys.executable, "-c", """
+import signal, socket
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with socket.socket(socket.AF_UNIX) as probe:
+    probe.connect("../probe.sock")
+    probe.settimeout(5)
+    probe.recv(1)
+"""])
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    time.sleep(90)
 if prompt.endswith("Hold once") and not resumed:
     import signal
     import time
