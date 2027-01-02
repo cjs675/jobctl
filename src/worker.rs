@@ -500,8 +500,10 @@ impl Run {
                 )),
             },
         };
-        if self.usage.input.is_some() || self.usage.output.is_some() || self.usage.cost.is_some() {
-            let _ = self.record(&tx, Progress::Usage(self.usage)).await;
+        if (self.usage.input.is_some() || self.usage.output.is_some() || self.usage.cost.is_some())
+            && let Err(e) = self.record(&tx, Progress::Usage(self.usage)).await
+        {
+            eprintln!("task {} could not save usage: {e:#}", self.task);
         }
         if let Err(e) = self.record(&tx, change).await {
             self.feed.push("phase", "could not save result");
