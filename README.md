@@ -1,7 +1,7 @@
 # <img src="website/public/mark.svg" alt="" width="40" height="40" align="absmiddle"> jobctl
 
 [![Crates.io Version](https://img.shields.io/crates/v/jobctl.svg)](https://crates.io/crates/jobctl)
-[![docs.rs](https://img.shields.io/docsrs/jobctl)](https://docs.rs/jobctl)
+[![User docs](https://img.shields.io/badge/docs-user%20guide-blue)](https://docs.jobctl.systems)
 [![Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cjs675/jobctl/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
@@ -11,7 +11,7 @@ Give each agent a dedicated Git worktree, follow live progress and questions acr
 
 | Crate | Latest Release | Documentation | License | Edition |
 | :--- | :--- | :--- | :--- | :--- |
-| [**`jobctl`**](https://crates.io/crates/jobctl) | [![Crates.io Version](https://img.shields.io/crates/v/jobctl.svg)](https://crates.io/crates/jobctl) | [![docs.rs](https://img.shields.io/docsrs/jobctl)](https://docs.rs/jobctl) | [GPL-3.0-only](LICENSE) | Rust 2024 (1.85+) |
+| [**`jobctl`**](https://crates.io/crates/jobctl) | [![Crates.io Version](https://img.shields.io/crates/v/jobctl.svg)](https://crates.io/crates/jobctl) | [![User docs](https://img.shields.io/badge/docs-user%20guide-blue)](https://docs.jobctl.systems) | [GPL-3.0-only](LICENSE) | Rust 2024 (1.85+) |
 
 ```sh
 cargo install --locked jobctl   # install CLI & TUI dashboard from crates.io
@@ -38,20 +38,7 @@ Install the pre-compiled binary via Cargo from [crates.io](https://crates.io/cra
 cargo install --locked jobctl
 ```
 
-Add as a dependency to your Cargo project:
-
-```sh
-cargo add jobctl
-```
-
-Or specify in `Cargo.toml`:
-
-```toml
-[dependencies]
-jobctl = "0.5.1"
-```
-
-Crate documentation is available at [docs.rs/jobctl](https://docs.rs/jobctl).
+The published crate installs the CLI binary; it does not expose a Rust library API.
 
 ### Homebrew (macOS / Linux)
 
