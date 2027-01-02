@@ -291,13 +291,7 @@ impl Store {
                     outcome
                 }else{apply(&tx,actor,command)?};
                 if enqueued {
-                    // Admission shares the transaction with the task, events and receipts.
-                    let outstanding: u32 = tx.query_row(
-                        "SELECT count(*) FROM runs WHERE phase IN ('queued','preparing','watching')",
-                        [], |r| r.get(0))?;
-                    let overflow:u32=tx.query_row(
-                        "SELECT coalesce(sum(max(0,n-slots)),0) FROM (SELECT count(*) n,slots FROM runs JOIN backend_caps USING(backend) WHERE phase IN ('queued','preparing','watching') GROUP BY backend)",[],|r|r.get(0))?;
-                    ensure!(overflow<=self.limits.max_queue && outstanding <= self.limits.max_workers + self.limits.max_queue,
+                    ensure!(queue_fits(&tx, &self.limits, None)?,
                         "worker queue full. Check `jobctl daemon status` and retry when capacity frees up.");
                 }
                 tx.commit()?;
@@ -305,6 +299,25 @@ impl Store {
             }
         }
     }
+}
+
+// A repair replaces its finishing turn. Count it as queued before consuming
+// the repair budget, and reserve slots for older eligible turns first.
+pub(crate) fn queue_fits(db: &Connection, limits: &Limits, replacing: Option<i64>) -> Result<bool> {
+    Ok(db.query_row(
+        "WITH counts AS (
+            SELECT backend, count(*) AS total,
+                   count(*) FILTER (WHERE phase='queued' OR task_id=?3) AS queued
+            FROM runs WHERE phase IN ('queued','preparing','watching') GROUP BY backend
+        )
+        SELECT coalesce(sum(queued) - min(
+            max(0, ?1 - sum(total-queued)),
+            sum(min(queued, max(0, coalesce(slots,?1) - (total-queued))))
+        ), 0) <= ?2
+        FROM counts LEFT JOIN backend_caps USING(backend)",
+        params![limits.max_workers, limits.max_queue, replacing],
+        |r| r.get(0),
+    )?)
 }
 
 fn board(db: &Connection, scope: &Scope) -> Result<Value> {

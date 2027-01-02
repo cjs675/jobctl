@@ -79,6 +79,10 @@ For an early, unvalidated concept for managed sandbox runs, see the [product hyp
 
 ## Releases and upgrades
 
+### Unreleased on `main`
+
+- Automatic repairs respect worker and queue limits. If the queue is full, the task blocks with the failed check and keeps its remaining repair budget.
+
 ### [v0.5.1 on crates.io](https://crates.io/crates/jobctl/0.5.1) · Cargo
 
 Install the Crimson dashboard with `cargo install --locked jobctl` using stable Rust, a C compiler and Git. See the [Cargo installation notes](packaging/crates.md). CI and release builds on `main` target Apple Silicon and Linux (x86_64 and ARM64).

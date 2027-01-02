@@ -2281,6 +2281,95 @@ commands=[["sh","-c","{script}"],["test","-f",".prompts"]]
 }
 
 #[test]
+fn dispatch_respects_backend_limit_with_a_free_global_slot() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let _server = start_with(
+        h,
+        &[
+            "--max-workers",
+            "2",
+            "--max-queue",
+            "0",
+            "--backend-limit",
+            "codex=1",
+        ],
+    );
+    // A free global slot cannot run a second Codex turn.
+    let first = launch(h, "codex", "Hold once");
+    wait_phase(h, &first, "watching");
+    let second = run(h, &["assign", "demo", "second", "Complete"])["task_id"].to_string();
+    assert!(
+        failure(
+            h,
+            &["dispatch", &second, "--backend", "codex", "--repo", "repo"]
+        )
+        .contains("queue full")
+    );
+    run(h, &["cancel", &first]);
+    wait_phase(h, &first, "cancelled");
+}
+
+#[test]
+fn automatic_repair_preserves_budget_when_queue_is_full() {
+    let dir = home();
+    let h = dir.path();
+    cli_fixture(h);
+    let server = start_with(h, &["--max-workers", "2", "--max-queue", "0"]);
+    let path = verification_project(h, 1, "false");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        config
+            .replace("codex", "opencode")
+            .replace("tiny", "test/tiny"),
+    )
+    .unwrap();
+    std::fs::write(
+        h.join("repo/.git/info/exclude"),
+        ".prompts\n.session\n.waiting\n.finish\n",
+    )
+    .unwrap();
+    let job = run(
+        h,
+        &[
+            "run",
+            "builder",
+            "Wait",
+            "--repo",
+            h.join("repo").to_str().unwrap(),
+            "--auto-verify",
+        ],
+    );
+    dispatch(h, "2", "Wait");
+    wait_phase(h, "1", "watching");
+    wait_phase(h, "2", "watching");
+    drop(server);
+    // Both acknowledged turns recover, even though the new limit is one.
+    let _server = start_with(h, &["--max-workers", "1", "--max-queue", "0"]);
+    let tree = Path::new(job["worktree"].as_str().unwrap());
+    std::fs::write(tree.join(".finish"), "").unwrap();
+    for _ in 0..100 {
+        if run(h, &["runs", "1"])[0]["phase"] != "watching" {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let row = run(h, &["inspect", "1"]);
+    let status = run(h, &["daemon", "status"]);
+    run(h, &["cancel", "2"]);
+    wait_phase(h, "2", "cancelled");
+    assert_eq!(status["active"], 1);
+    assert_eq!(row["phase"], "blocked");
+    assert_eq!(status["queued"], 0);
+    assert_eq!(row["repairs"], 0);
+    assert_eq!(row["check_status"], "failed");
+    assert_eq!(row["attempts"].as_array().unwrap().len(), 1);
+    assert!(run(h, &["inbox"]).to_string().contains("queue full"));
+}
+
+#[test]
 fn automatic_verification_repairs_in_session_and_preserves_launch_plan() {
     let dir = home();
     let h = dir.path();

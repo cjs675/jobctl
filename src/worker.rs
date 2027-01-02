@@ -336,7 +336,9 @@ impl Store {
                 tx.commit()?;
                 return Ok(false);
             }
-            Progress::Checked(outcome) => outcome.finish(&tx, task, id, &mut repair)?,
+            Progress::Checked(outcome) => {
+                outcome.finish(&tx, &self.limits, task, id, &mut repair)?
+            }
             other => other,
         };
         let timed_out = matches!(change, Progress::Timeout(_));

@@ -183,6 +183,8 @@ The daemon saves the command lists at launch. It runs them in order with its own
 
 Failed checks can start a paid revision in the same session. `max_retries` allows 0–5 automatic repairs across the entire task, default 0. The last 2 KiB each of stdout and stderr from a failed command can enter local history and the next worker prompt. Avoid commands that print secrets. When the budget runs out the task blocks for the lead. Cancellation, timeout, a missing executable or a daemon restart during checks stops the loop. Inspect the worktree before retrying.
 
+On `main`, if a repair would exceed the queue limit, the task blocks and keeps its remaining repair budget. Use `jobctl answer` when capacity frees up.
+
 The board shows check status. `inspect --json` includes `repairs`, `max_retries` and each attempt's `check_status` and `check_commit`. A pass applies to the recorded commit. Compare it with `jobctl diff` before approval. Passing checks leaves the task submitted for human review and never merges changes.
 
 ## Connect an MCP client
