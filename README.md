@@ -111,3 +111,6 @@ Install the Crimson dashboard with `cargo install --locked jobctl` using stable 
 ---
 
 [↑ Back to contents](#table-of-contents) · [Documentation](https://docs.jobctl.systems) · [CLI reference](https://docs.jobctl.systems/cli) · [Development](docs/development.md) · [GPL-3.0](LICENSE)
+
+
+Rust CI on `main` caches compiled dependencies. This affects CI only, not published releases. See [build and test](docs/development.md#build-and-test).

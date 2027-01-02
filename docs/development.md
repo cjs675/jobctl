@@ -9,6 +9,8 @@ Clone [cjs675/jobctl](https://github.com/cjs675/jobctl) and run the checks below
 
 [Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) checks code changes on pushes and pull requests to `main`. GitHub-hosted runners build, lint and test on Linux (x86_64 and ARM64) and macOS (Apple Silicon). The Linux x64 job also checks formatting. You can rerun the workflow manually from Actions.
 
+CI builds without debug info and caches compiled dependencies for each runner. Runs with the package option enabled, including releases, skip the cache. To force a cold run, delete the repository's caches from Actions.
+
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
