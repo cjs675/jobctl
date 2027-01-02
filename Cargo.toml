@@ -1,10 +1,22 @@
 [package]
 name = "jobctl"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
-description = "Local, model-agnostic development orchestration"
+description = "Run coding agents in parallel Git worktrees and review their work from one terminal"
 repository = "https://github.com/cjs675/jobctl"
-publish = false
+license = "GPL-3.0-only"
+readme = "packaging/crates.md"
+categories = ["command-line-utilities", "development-tools"]
+keywords = ["agents", "git", "worktree", "cli", "tui"]
+include = [
+    "src/**/*.rs",
+    "migrations/*.sql",
+    "tests/*.rs",
+    "tests/*.py",
+    "/Cargo.lock",
+    "/LICENSE",
+    "packaging/crates.md",
+]
 
 [dependencies]
 anyhow = "1"

@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "jobctl"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "clap",

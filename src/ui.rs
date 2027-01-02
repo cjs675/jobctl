@@ -1502,10 +1502,29 @@ mod tests {
         for code in [Backspace, Char('π'), Tab] {
             app.input(&client, key(code)).await.unwrap();
         }
+        // A published crate has no Git checkout to review.
+        let repo = tempfile::tempdir().unwrap();
+        crate::worker::git(repo.path(), &["init"]).await.unwrap();
+        crate::worker::git(
+            repo.path(),
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "--no-gpg-sign",
+                "-m",
+                "base",
+            ],
+        )
+        .await
+        .unwrap();
         app.launcher
             .as_mut()
             .unwrap()
-            .paste(env!("CARGO_MANIFEST_DIR"));
+            .paste(repo.path().to_str().unwrap());
         for code in [Tab, Right, Right, Enter, Enter] {
             app.input(&client, key(code)).await.unwrap();
         }

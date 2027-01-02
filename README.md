@@ -55,7 +55,8 @@ Press <kbd>n</kbd> for a new task, <kbd>f</kbd> for live activity, or <kbd>q</kb
 
 | Environment | Platform support | Install |
 | :--- | :--- | :--- |
-| macOS | Apple Silicon, Intel | Homebrew or [release archive](https://github.com/cjs675/jobctl/releases/latest) |
+| macOS | Apple Silicon | Homebrew or [release archive](https://github.com/cjs675/jobctl/releases/latest) |
+| macOS | Intel | Homebrew or release archive for v0.5.0. [Build from source](https://docs.jobctl.systems/install#build-from-source) for `main`. |
 | Linux | x86_64, ARM64 | Homebrew, [APT, DNF or pacman](https://docs.jobctl.systems/install#linux-package-managers) |
 | Docker | Linux AMD64, ARM64 | [`ghcr.io/cjs675/jobctl:0.5.0`](https://docs.jobctl.systems/install#run-with-docker) |
 | Windows | WSL 2 (unverified) | [Linux setup](https://docs.jobctl.systems/install#windows) inside WSL |
@@ -77,6 +78,8 @@ jobctl keeps unread deliveries, per-worker counts and project timelines indexed.
 For an early, unvalidated concept for managed sandbox runs, see the [product hypothesis](docs/product-hypothesis.md). It describes exploratory work only and is not part of the current release.
 
 ## Releases and upgrades
+
+The source on `main` is preparing v0.5.1 with the Crimson dashboard and a [Cargo package](packaging/crates.md). CI and release builds target Apple Silicon and Linux (x86_64 and ARM64). The published Homebrew release is v0.5.0.
 
 ### [v0.5.0](https://github.com/cjs675/jobctl/releases/latest) · Stable release
 

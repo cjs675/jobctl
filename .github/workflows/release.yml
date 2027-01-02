@@ -38,12 +38,12 @@ jobs:
         run: |
           set -euo pipefail
           files=(jobctl-*.tar.gz)
-          if [[ ${#files[@]} != 4 || ! ${files[0]} =~ ^jobctl-(v[0-9]+\.[0-9]+\.[0-9]+)- ]]; then
-            echo "Expected four versioned jobctl archives" >&2
+          if [[ ${#files[@]} != 3 || ! ${files[0]} =~ ^jobctl-(v[0-9]+\.[0-9]+\.[0-9]+)- ]]; then
+            echo "Expected three versioned jobctl archives" >&2
             exit 1
           fi
           tag=${BASH_REMATCH[1]}
-          for target in linux-x86_64 linux-arm64 macos-x86_64 macos-arm64; do
+          for target in linux-x86_64 linux-arm64 macos-arm64; do
             test -s "jobctl-$tag-$target.tar.gz"
           done
           version=${tag#v}

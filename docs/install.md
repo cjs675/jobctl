@@ -144,7 +144,9 @@ Download one archive and `SHA256SUMS` from the same [GitHub release](https://git
 | Linux | x86_64 | `linux-x86_64.tar.gz` |
 | Linux | aarch64 | `linux-arm64.tar.gz` |
 | macOS | Apple Silicon | `macos-arm64.tar.gz` |
-| macOS | Intel | `macos-x86_64.tar.gz` |
+| macOS | Intel (v0.5.0) | `macos-x86_64.tar.gz` |
+
+The release workflow on `main` builds macOS archives for Apple Silicon only. For newer versions on Intel Macs, see [Build from source](#build-from-source).
 
 Linux binaries are built and tested on Ubuntu 24.04 with glibc. For older distributions or a different libc, try a source build. macOS binaries lack Apple Developer ID signing and notarization. If Gatekeeper blocks a download, build from source.
 

@@ -7,7 +7,7 @@ description: "Build jobctl, run its offline tests and preview the documentation.
 
 Clone [cjs675/jobctl](https://github.com/cjs675/jobctl) and run the checks below from the repository root with stable Rust, Git and Python 3 on macOS or Linux. SQLite and FTS5 are bundled.
 
-[Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) checks code changes on pushes and pull requests to `main`. GitHub-hosted runners build, lint and test on Linux and macOS on both x86_64 and ARM64. The Linux x64 job also checks formatting. You can rerun the workflow manually from Actions.
+[Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) checks code changes on pushes and pull requests to `main`. GitHub-hosted runners build, lint and test on Linux (x86_64 and ARM64) and macOS (Apple Silicon). The Linux x64 job also checks formatting. You can rerun the workflow manually from Actions.
 
 ```sh
 cargo fmt --check
@@ -36,7 +36,7 @@ If a request exceeds its budget, inspect its query plan and indexes first. After
 1. Check that the version in `Cargo.toml` and `Cargo.lock` is ready and the corresponding `vX.Y.Z` tag is unused.
 2. Run [Release](https://github.com/cjs675/jobctl/actions/workflows/release.yml) on `main`. Each runner repeats the Rust checks, builds a release archive and tests a manual handoff and search using the extracted binary.
 3. On Linux, the workflow uses a checksum-pinned nFPM binary to build DEB and RPM packages for both architectures and a pacman package for x86_64. Containers install the packages on Ubuntu, Fedora and Arch Linux and check the installed CLI with a temporary task.
-4. Once all four runners pass, the final job creates a draft at the tested commit with four archives, five packages and `SHA256SUMS`. Review the notes, commit and [downloads](/install) before publishing the draft on GitHub.
+4. Once all three runners pass, the final job creates a draft at the tested commit with three archives, five Linux packages and `SHA256SUMS`. Review the notes, commit and [downloads](/install) before publishing the draft on GitHub.
 
 To verify packages without drafting a release, run [Rust CI](https://github.com/cjs675/jobctl/actions/workflows/ci.yml) manually with the package option enabled. The workflow uploads artifacts for three days.
 
